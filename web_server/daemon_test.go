@@ -32,7 +32,11 @@ func TestBackoff(t *testing.T) {
 }
 
 func TestHistory(t *testing.T) {
-	var h history
+	isolate(t)
+	h, err := loadHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
 	snap := func(now int64, used float64) Snapshot {
 		return Snapshot{Now: now, Accounts: []Account{{Name: "A", Limits: []Limit{{Label: "Week", Used: used}}}}}
 	}
@@ -44,6 +48,10 @@ func TestHistory(t *testing.T) {
 	got := h.copy()[historyKey("A", "Week")]
 	if len(got) != maxSamples || got[0].Used != 3 {
 		t.Errorf("%d samples, first %+v", len(got), got[0])
+	}
+	again, err := loadHistory()
+	if err != nil || len(again.copy()[historyKey("A", "Week")]) != maxSamples {
+		t.Errorf("the history did not survive a restart: %v", err)
 	}
 }
 
@@ -62,7 +70,7 @@ func TestSameReadings(t *testing.T) {
 func TestControlAccess(t *testing.T) {
 	isolate(t)
 	stopped := false
-	d := &daemon{token: "secret", stop: func() { stopped = true }}
+	d := &daemon{token: "secret", stop: func() { stopped = true }, history: &history{}}
 	e := &engine{daemon: d, collector: newCollector(Config{Accounts: []AccountConfig{{Name: "A"}}}, nil), wake: make(chan struct{}, 1)}
 	for _, tc := range []struct {
 		method, path, host, token string

@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -27,10 +29,32 @@ type Sample struct {
 	Used float64 `json:"used"`
 }
 
-// history remembers usage per account and limit while the daemon runs.
+// history remembers a day of usage per account and limit. It is kept in a cache
+// file, so a restart does not empty the graph.
 type history struct {
+	path   string
 	mu     sync.Mutex
 	series map[string][]Sample
+}
+
+func loadHistory() (*history, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	h := &history{path: filepath.Join(cache, appName, "history.json")}
+	data, err := os.ReadFile(h.path)
+	if os.IsNotExist(err) {
+		return h, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &h.series); err != nil {
+		log.Printf("starting a new history, the old one is damaged: %v", err)
+		h.series = nil
+	}
+	return h, nil
 }
 
 func historyKey(account, limit string) string { return account + "/" + limit }
@@ -41,6 +65,7 @@ func (h *history) add(s Snapshot) {
 	if h.series == nil {
 		h.series = map[string][]Sample{}
 	}
+	added := false
 	for _, a := range s.Accounts {
 		for _, l := range a.Limits {
 			key := historyKey(a.Name, l.Label)
@@ -53,7 +78,18 @@ func (h *history) add(s Snapshot) {
 				points = points[len(points)-maxSamples:]
 			}
 			h.series[key] = points
+			added = true
 		}
+	}
+	if !added || h.path == "" {
+		return
+	}
+	data, err := json.Marshal(h.series)
+	if err == nil {
+		err = writeFileAtomic(h.path, data)
+	}
+	if err != nil {
+		log.Printf("saving the history: %v", err)
 	}
 }
 
@@ -99,7 +135,7 @@ func (e *eventLog) copy() []Event {
 type daemon struct {
 	token   string // authorises the control endpoints
 	stop    context.CancelFunc
-	history history
+	history *history
 	events  eventLog
 }
 
@@ -110,7 +146,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	d := &daemon{token: token, stop: stop}
+	past, err := loadHistory()
+	if err != nil {
+		return err
+	}
+	d := &daemon{token: token, stop: stop, history: past}
 	log.SetOutput(io.MultiWriter(os.Stderr, &d.events))
 	log.Printf("limitd %s started", version)
 	first := true
