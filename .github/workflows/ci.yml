@@ -32,7 +32,7 @@ jobs:
         run: |
           go build -o limitd.exe .
           mkdir -p "$RUNNER_TEMP/bin" # limitd itself stands in for the claude CLI
-          cp limitd.exe "$RUNNER_TEMP/bin/claude.exe" && cp limitd.exe "$RUNNER_TEMP/bin/claude"
+          cp limitd.exe "$RUNNER_TEMP/bin/claude${{ runner.os == 'Windows' && '.exe' || '' }}"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           ./limitd.exe start
           curl -fsS http://127.0.0.1:8787/api/status
