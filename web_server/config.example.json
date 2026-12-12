@@ -1,0 +1,12 @@
+{
+  "poll_minutes": 5,
+  "listen": "127.0.0.1:8787",
+  "accounts": [
+    { "name": "Personal" },
+    { "name": "Work", "config_dir": "~/.claude-work" }
+  ],
+  "credits": [
+    { "type": "anthropic", "name": "Claude API", "key_file": "~/.config/limitd/anthropic.key", "budget": 50 },
+    { "type": "openrouter", "name": "OpenRouter", "key_file": "~/.config/limitd/openrouter.key" }
+  ]
+}

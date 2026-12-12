@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -102,5 +103,27 @@ func TestStatuslineWithoutLimits(t *testing.T) {
 	var out bytes.Buffer
 	if err := runStatusline(strings.NewReader(`{"model":{}}`), &out); err != nil || out.Len() != 0 {
 		t.Errorf("got %q, %v", out.String(), err)
+	}
+}
+
+func TestExampleConfig(t *testing.T) {
+	data, err := os.ReadFile("config.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseConfig(data); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestHandler(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	c := newCollector(Config{Accounts: []AccountConfig{{Name: "A"}}}, nil)
+	for method, want := range map[string]int{"GET": 200, "POST": 405} {
+		w := httptest.NewRecorder()
+		handler(c).ServeHTTP(w, httptest.NewRequest(method, "/api/status", nil))
+		if w.Code != want {
+			t.Errorf("%s: %d, want %d", method, w.Code, want)
+		}
 	}
 }
