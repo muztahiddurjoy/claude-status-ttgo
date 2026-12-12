@@ -23,6 +23,13 @@ func daemonRunning() bool { return callDaemon("GET", "/api/state", nil, nil) == 
 
 // startService runs the daemon in the background, now and at every login.
 func startService() error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	if _, err := newClaudeCLI(cfg.ClaudePath); err != nil { // better said now than in a log
+		return err
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err

@@ -37,11 +37,12 @@ func enableService(exe string) error {
 <plist version="1.0"><dict>
   <key>Label</key><string>%s</string>
   <key>ProgramArguments</key><array><string>%s</string><string>run</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>%s</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardErrorPath</key><string>%s</string>
 </dict></plist>
-`, launchLabel, escape(exe), escape(filepath.Join(home, "Library", "Logs", "limitd.log")))
+`, launchLabel, escape(exe), escape(os.Getenv("PATH")), escape(filepath.Join(home, "Library", "Logs", "limitd.log")))
 	if err := writeFileAtomic(path, []byte(plist)); err != nil {
 		return err
 	}

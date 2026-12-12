@@ -31,7 +31,8 @@ jobs:
         if: runner.os != 'Linux' # runners have no systemd user session
         run: |
           go build -o limitd.exe .
-          mkdir -p "$RUNNER_TEMP/bin" && cp limitd.exe "$RUNNER_TEMP/bin/claude.exe" # stands in for the CLI
+          mkdir -p "$RUNNER_TEMP/bin" # limitd itself stands in for the claude CLI
+          cp limitd.exe "$RUNNER_TEMP/bin/claude.exe" && cp limitd.exe "$RUNNER_TEMP/bin/claude"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           ./limitd.exe start
           curl -fsS http://127.0.0.1:8787/api/status

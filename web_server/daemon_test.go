@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -157,6 +158,18 @@ func TestOldDaemonIsReported(t *testing.T) {
 	}
 	if err := callDaemon("GET", "/api/state", nil, nil); !errors.Is(err, errOldDaemon) {
 		t.Errorf("got %v", err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if err := startService(); err == nil || !strings.Contains(err.Error(), "claude not found") {
+		t.Errorf("start without claude: %v", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ClaudePath = exe
+	if err := cfg.save(); err != nil {
+		t.Fatal(err)
 	}
 	if err := startService(); !errors.Is(err, errOldDaemon) {
 		t.Errorf("start must refuse: %v", err)

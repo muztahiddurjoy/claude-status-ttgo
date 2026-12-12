@@ -13,17 +13,19 @@ func enableService(exe string) error {
 	if err != nil {
 		return err
 	}
+	escape := strings.NewReplacer("%", "%%", `\`, `\\`, `"`, `\"`).Replace
 	unit := fmt.Sprintf(`[Unit]
 Description=Claude usage limits for a TTGO T-Display
 
 [Service]
+Environment="PATH=%s"
 ExecStart="%s" run
 Restart=on-failure
 RestartSec=10
 
 [Install]
 WantedBy=default.target
-`, strings.ReplaceAll(exe, "%", "%%"))
+`, escape(os.Getenv("PATH")), escape(exe)) // claude, or the node it needs, may be anywhere
 	if err := writeFileAtomic(filepath.Join(base, "systemd", "user", "limitd.service"), []byte(unit)); err != nil {
 		return err
 	}

@@ -3,8 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -47,27 +47,38 @@ func TestMergeLimits(t *testing.T) {
 	}
 }
 
-// fakeClaude writes a script that stands in for the CLI.
-func fakeClaude(t *testing.T, script string) *claudeCLI {
+// TestMain lets the test program stand in for the claude CLI, on every system.
+func TestMain(m *testing.M) {
+	if os.Getenv("LIMITD_FAKE_CLAUDE") == "" {
+		os.Exit(m.Run())
+	}
+	switch {
+	case os.Getenv("ANTHROPIC_API_KEY") != "":
+		os.Exit(9)
+	case os.Args[1] == "auth":
+		fmt.Println(`{"subscriptionType":"max"}`)
+	case os.Getenv("CLAUDE_CONFIG_DIR") == "/broken":
+		fmt.Fprintln(os.Stderr, "not logged in")
+		os.Exit(1)
+	default:
+		fmt.Println("Current session: 12% used")
+	}
+}
+
+func fakeClaude(t *testing.T) *claudeCLI {
 	t.Helper()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "claude")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	return &claudeCLI{path: path, workDir: dir}
+	t.Setenv("LIMITD_FAKE_CLAUDE", "1")
+	return &claudeCLI{path: exe, workDir: t.TempDir()}
 }
 
 func TestPollAndStatusline(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	t.Setenv("ANTHROPIC_API_KEY", "must-not-reach-the-cli")
-	cli := fakeClaude(t, `
-[ -n "$ANTHROPIC_API_KEY" ] && exit 9
-case "$1" in
-auth) echo '{"subscriptionType":"max"}' ;;
-*) [ "$CLAUDE_CONFIG_DIR" = /broken ] && { echo "not logged in" >&2; exit 1; }
-   echo "Current session: 12% used" ;;
-esac`)
+	cli := fakeClaude(t)
 	cfg := Config{Accounts: []AccountConfig{{Name: "A", ConfigDir: "/a"}, {Name: "B", ConfigDir: "/broken"}}}
 	c := newCollector(cfg, cli)
 	c.poll(context.Background())
