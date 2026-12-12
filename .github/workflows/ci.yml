@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  daemon:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: web_server
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: web_server/go.sum
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Start in the background, ask for the state, stop
+        if: runner.os != 'Linux' # runners have no systemd user session
+        run: |
+          go build -o limitd.exe .
+          mkdir -p "$RUNNER_TEMP/bin" && cp limitd.exe "$RUNNER_TEMP/bin/claude.exe" # stands in for the CLI
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          ./limitd.exe start
+          curl -fsS http://127.0.0.1:8787/api/status
+          ./limitd.exe stop
+          if curl -fsS http://127.0.0.1:8787/api/status; then echo "still running"; exit 1; fi
+
+  firmware:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - run: pio test -e native
+      - run: pio run -e sim -t exec
+      - run: pio run -e t-display
+
+  notify:
+    needs: [daemon, firmware]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    uses: Appbaksho/ci-templates/.github/workflows/discord-notify.yml@v1
+    with:
+      app: claude-status-ttgo
+      status: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
