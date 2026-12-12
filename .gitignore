@@ -1,0 +1,10 @@
+# Local settings
+.claude/
+.vscode/
+.env
+*.local.toml
+
+# Build output
+.pio/
+/web_server/limitd
+__pycache__/
