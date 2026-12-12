@@ -12,10 +12,12 @@
 
 namespace {
 
-constexpr char kFirmware[] = "0.1.0";
+constexpr char kFirmware[] = "0.2.0";
 constexpr size_t kMaxMessage = 4096;
-constexpr int kButtonPage = 0;         // left button, next page
-constexpr int kButtonBrightness = 35;  // right button, next brightness
+constexpr int kLeftButton = 0;    // press: next face, hold: next page
+constexpr int kRightButton = 35;  // press: rotate, hold: brightness
+constexpr uint32_t kHoldMs = 600;
+constexpr uint32_t kToastMs = 1200;
 constexpr uint8_t kBrightness[] = {255, 120, 40, 8};
 constexpr uint32_t kWifiRetryMs = 30000;
 
@@ -29,8 +31,15 @@ bool haveStatus = false;
 bool lastOverUsb = false;
 uint32_t receivedAt = 0;  // millis() of the last message
 int page = 0;
-size_t brightness = 0;
 bool redraw = true;
+
+int face = 0;
+int rotation = 1;  // quarter turns, 1 is landscape with the USB port on the right
+uint8_t brightness = 255;
+uint32_t shownAt = 0;  // when the current face or page appeared
+uint32_t drawMs = 0;   // how long the last frame took
+char toast[24] = "";
+uint32_t toastAt = 0;
 
 char host[32];
 String ssid, password, token;
@@ -44,6 +53,77 @@ const char* receive(const char* json, size_t length, bool overUsb) {
   receivedAt = millis();
   if (page >= uiPageCount(status)) page = 0;
   redraw = true;
+  return nullptr;
+}
+
+// ---- Settings ----
+
+void showToast(const char* message) {
+  snprintf(toast, sizeof(toast), "%s", message);
+  toastAt = millis();
+  redraw = true;
+}
+
+void setFace(int value) {
+  face = value;
+  shownAt = millis();
+  settings.putUChar("face", face);
+  showToast(uiFaceName(face));
+}
+
+bool applyRotation() {
+  display.setRotation(rotation);
+  canvas.deleteSprite();
+  redraw = true;
+  return canvas.createSprite(display.width(), display.height()) != nullptr;
+}
+
+void setRotation(int value) {
+  rotation = value;
+  settings.putUChar("rotation", rotation);
+  applyRotation();
+}
+
+void setBrightness(uint8_t value) {
+  brightness = value;
+  display.setBrightness(brightness);
+  settings.putUChar("level", brightness);
+}
+
+// Everything the daemon may want to show about this board.
+String describe() {
+  JsonDocument reply;
+  reply["ok"] = true;
+  reply["hello"] = "claude-status";
+  reply["fw"] = kFirmware;
+  reply["host"] = host;
+  if (WiFi.status() == WL_CONNECTED) {
+    reply["ip"] = WiFi.localIP().toString();
+    reply["rssi"] = WiFi.RSSI();
+  }
+  reply["face"] = face;
+  JsonArray faces = reply["faces"].to<JsonArray>();
+  for (int i = 0; i < uiFaceCount(); i++) faces.add(uiFaceName(i));
+  reply["rotation"] = rotation;
+  reply["brightness"] = brightness;
+  reply["draw_ms"] = drawMs;
+  reply["heap"] = ESP.getFreeHeap();
+  String out;
+  serializeJson(reply, out);
+  return out;
+}
+
+// Changes the fields that are present. Returns a reason when one is not valid.
+const char* applySettings(JsonDocument& message) {
+  const int newFace = message["face"] | face;
+  const int newRotation = message["rotation"] | rotation;
+  const int newBrightness = message["brightness"] | int(brightness);
+  if (newFace < 0 || newFace >= uiFaceCount()) return "unknown face";
+  if (newRotation < 0 || newRotation > 3) return "rotation must be 0 to 3";
+  if (newBrightness < 1 || newBrightness > 255) return "brightness must be 1 to 255";
+  if (newFace != face) setFace(newFace);
+  if (newRotation != rotation) setRotation(newRotation);
+  if (newBrightness != brightness) setBrightness(newBrightness);
   return nullptr;
 }
 
@@ -63,14 +143,26 @@ bool authorized() {
   return difference == 0;
 }
 
-void handleStatus() {
+// Checks the token and size, then replies with the result of `handle`.
+template <typename Handler>
+void respond(Handler handle) {
   if (!authorized()) return server.send(401, "text/plain", "wrong token, run limitd pair");
   const String body = server.arg("plain");
   if (body.length() > kMaxMessage) return server.send(413, "text/plain", "too large");
-  if (const char* error = receive(body.c_str(), body.length(), false)) {
-    return server.send(400, "text/plain", error);
-  }
-  server.send(200, "application/json", "{\"ok\":true}");
+  if (const char* error = handle(body)) return server.send(400, "text/plain", error);
+  server.send(200, "application/json", describe());
+}
+
+void handleStatus() {
+  respond([](const String& body) { return receive(body.c_str(), body.length(), false); });
+}
+
+void handleSettings() {
+  respond([](const String& body) -> const char* {
+    JsonDocument message;
+    if (deserializeJson(message, body)) return "invalid JSON";
+    return applySettings(message);
+  });
 }
 
 void beginWifi() {
@@ -80,6 +172,7 @@ void beginWifi() {
   static const char* headers[] = {"Authorization"};
   server.collectHeaders(headers, 1);
   server.on("/api/status", HTTP_POST, handleStatus);
+  server.on("/api/settings", HTTP_POST, handleSettings);
   connectWifi();
 }
 
@@ -127,33 +220,24 @@ void pair(JsonDocument& message) {
   WiFi.disconnect();
   connectWifi();
   redraw = true;
-  Serial.println("{\"ok\":true}");
-}
-
-void hello() {
-  JsonDocument reply;
-  reply["hello"] = "claude-status";
-  reply["fw"] = kFirmware;
-  reply["host"] = host;
-  if (WiFi.status() == WL_CONNECTED) reply["ip"] = WiFi.localIP().toString();
-  serializeJson(reply, Serial);
-  Serial.println();
 }
 
 void handleLine(const char* line, size_t length) {
   JsonDocument message;
   if (deserializeJson(message, line, length)) return replyError("invalid JSON");
   const char* command = message["cmd"];
+  const char* error = nullptr;
   if (!command) {
-    if (const char* error = receive(line, length, true)) return replyError(error);
-    Serial.println("{\"ok\":true}");
-  } else if (!strcmp(command, "hello")) {
-    hello();
+    error = receive(line, length, true);
   } else if (!strcmp(command, "pair")) {
     pair(message);
-  } else {
-    replyError("unknown command");
+  } else if (!strcmp(command, "set")) {
+    error = applySettings(message);
+  } else if (strcmp(command, "hello")) {
+    error = "unknown command";
   }
+  if (error) return replyError(error);
+  Serial.println(describe());
 }
 
 void loopSerial() {
@@ -180,54 +264,87 @@ void loopSerial() {
 
 // ---- Buttons and screen ----
 
-// True once per press. Both buttons are active low.
-bool pressed(int pin) {
-  struct State { bool down; uint32_t changed; };
+enum class Press { None, Short, Long };
+
+// A short press is reported on release, a long one as soon as it is long enough.
+Press readButton(int pin) {
+  struct State { bool down; bool handled; uint32_t changed; };
   static State states[2];
-  State& s = states[pin == kButtonPage ? 0 : 1];
-  const bool down = digitalRead(pin) == LOW;
-  if (down == s.down || millis() - s.changed < 40) return false;
-  s.down = down;
-  s.changed = millis();
-  return down;
+  State& s = states[pin == kLeftButton ? 0 : 1];
+  const bool down = digitalRead(pin) == LOW;  // both are active low
+  const uint32_t held = millis() - s.changed;
+  if (down != s.down) {
+    if (held < 40) return Press::None;  // contact bounce
+    s.down = down;
+    s.changed = millis();
+    if (down) {
+      s.handled = false;
+    } else if (!s.handled) {
+      return Press::Short;
+    }
+  } else if (down && !s.handled && held >= kHoldMs) {
+    s.handled = true;
+    return Press::Long;
+  }
+  return Press::None;
+}
+
+void nextPage() {
+  const int pages = haveStatus ? uiPageCount(status) : 0;
+  if (pages < 2) return showToast("One page");
+  page = (page + 1) % pages;
+  shownAt = millis();
+  char message[28];
+  snprintf(message, sizeof(message), "Page %d/%d", page + 1, pages);
+  showToast(message);
+}
+
+void nextBrightness() {
+  size_t i = 0;
+  while (i < sizeof(kBrightness) && kBrightness[i] >= brightness) i++;
+  setBrightness(kBrightness[i % sizeof(kBrightness)]);
+  char message[24];
+  snprintf(message, sizeof(message), "Light %d%%", (brightness * 100 + 127) / 255);
+  showToast(message);
 }
 
 void loopButtons() {
-  if (pressed(kButtonPage) && haveStatus) {
-    const int pages = uiPageCount(status);
-    page = pages ? (page + 1) % pages : 0;
-    redraw = true;
-  }
-  if (pressed(kButtonBrightness)) {
-    brightness = (brightness + 1) % sizeof(kBrightness);
-    display.setBrightness(kBrightness[brightness]);
-    settings.putUChar("bright", brightness);
-  }
+  const Press left = readButton(kLeftButton), right = readButton(kRightButton);
+  if (left == Press::Short) setFace((face + 1) % uiFaceCount());
+  if (left == Press::Long) nextPage();
+  if (right == Press::Short) setRotation((rotation + 1) % 4);
+  if (right == Press::Long) nextBrightness();
 }
 
 void draw() {
   static uint32_t last = 0;
-  if (!redraw && millis() - last < 1000) return;
-  redraw = false;
-  last = millis();
-
-  const int32_t silence = (millis() - receivedAt) / 1000;
-  static char hostLine[40], network[64];
-  snprintf(hostLine, sizeof(hostLine), "%s.local", host);
+  const uint32_t now = millis();
+  const bool toasting = toast[0] && now - toastAt < kToastMs;
+  if (toast[0] && !toasting) {
+    toast[0] = 0;
+    redraw = true;
+  }
+  const int32_t silence = (now - receivedAt) / 1000;
+  static char network[64];
   if (ssid.isEmpty()) {
     snprintf(network, sizeof(network), "Wi-Fi not set up");
   } else if (WiFi.status() == WL_CONNECTED) {
     snprintf(network, sizeof(network), "%s", WiFi.localIP().toString().c_str());
   } else {
-    snprintf(network, sizeof(network), "Connecting to %s", ssid.c_str());
+    snprintf(network, sizeof(network), "Joining Wi-Fi");
   }
-  const View view{page, status.now + silence, silence, lastOverUsb, hostLine, network};
+  const View view{face, page, status.now + silence, silence, lastOverUsb, host, network,
+                  now, now - shownAt, toasting ? toast : nullptr};
+  if (!redraw && now - last < (haveStatus ? uiFrameTime(view) : 1000)) return;
+  redraw = false;
+  last = now;
   if (haveStatus) {
     uiDraw(canvas, status, view);
   } else {
     uiDrawWaiting(canvas, view);
   }
   canvas.pushSprite(0, 0);
+  drawMs = millis() - now;
 }
 
 }  // namespace
@@ -235,24 +352,26 @@ void draw() {
 void setup() {
   Serial.setRxBufferSize(kMaxMessage);
   Serial.begin(115200);
-  pinMode(kButtonPage, INPUT_PULLUP);
-  pinMode(kButtonBrightness, INPUT);  // GPIO 35 has an external pull-up
+  pinMode(kLeftButton, INPUT_PULLUP);
+  pinMode(kRightButton, INPUT);  // GPIO 35 has an external pull-up
 
   settings.begin("claude-status");
   ssid = settings.getString("ssid", "");
   password = settings.getString("pass", "");
   token = settings.getString("token", "");
-  brightness = settings.getUChar("bright", 0) % sizeof(kBrightness);
+  face = settings.getUChar("face", 0) % uiFaceCount();
+  rotation = settings.getUChar("rotation", 1) % 4;
+  brightness = settings.getUChar("level", 255);
+  if (brightness == 0) brightness = 255;
 
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   snprintf(host, sizeof(host), "claude-status-%02x%02x", mac[4], mac[5]);
 
   display.init();
-  display.setRotation(1);
-  display.setBrightness(kBrightness[brightness]);
+  display.setBrightness(brightness);
   canvas.setColorDepth(16);
-  if (!canvas.createSprite(kWidth, kHeight)) {
+  if (!applyRotation()) {
     display.drawString("Out of memory", 10, 10);
     while (true) delay(1000);
   }

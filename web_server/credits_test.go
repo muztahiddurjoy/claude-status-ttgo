@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,9 @@ func TestFetchOpenRouter(t *testing.T) {
 }
 
 func TestReadKeyRejectsSharedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such permission bits")
+	}
 	if _, err := readKey(keyFile(t, 0o644)); err == nil {
 		t.Error("want an error for a world-readable key")
 	}

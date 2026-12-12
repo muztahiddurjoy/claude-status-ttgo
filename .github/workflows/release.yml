@@ -1,0 +1,61 @@
+# Push a tag such as v0.2.0 to publish a release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: web_server/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - name: Build limitd
+        working-directory: web_server
+        run: |
+          go test ./...
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            os=${target%/*} arch=${target#*/} ext=
+            [ "$os" = windows ] && ext=.exe
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v}" -o "../dist/limitd-$os-$arch$ext" .
+          done
+      - name: Build the firmware as one file
+        working-directory: firmware
+        run: |
+          pio run -e t-display
+          build=.pio/build/t-display
+          boot=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
+          pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32 merge_bin \
+            -o ../dist/claude-status-firmware.bin --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            0x1000 $build/bootloader.bin 0x8000 $build/partitions.bin 0xe000 "$boot" 0x10000 $build/firmware.bin
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > checksums.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes *
+
+  notify:
+    needs: [release]
+    if: always()
+    uses: Appbaksho/ci-templates/.github/workflows/discord-notify.yml@v1
+    with:
+      app: claude-status-ttgo release
+      status: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

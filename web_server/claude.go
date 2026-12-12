@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -38,13 +39,29 @@ func newClaudeCLI(path string) (*claudeCLI, error) {
 	return &claudeCLI{path: path, workDir: dir}, nil
 }
 
-// findClaude also looks in ~/.local/bin, which systemd user services often lack.
+// findClaude also looks in the usual folders, because background services often
+// start with a short PATH.
 func findClaude() string {
 	if p, err := exec.LookPath("claude"); err == nil {
 		return p
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		p := filepath.Join(home, ".local", "bin", "claude")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	candidates := []string{
+		filepath.Join(home, ".local", "bin", "claude"),
+		filepath.Join(home, ".claude", "local", "claude"),
+		"/opt/homebrew/bin/claude",
+		"/usr/local/bin/claude",
+	}
+	if runtime.GOOS == "windows" {
+		candidates = []string{
+			filepath.Join(home, ".local", "bin", "claude.exe"),
+			filepath.Join(os.Getenv("APPDATA"), "npm", "claude.cmd"),
+		}
+	}
+	for _, p := range candidates {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
@@ -57,6 +74,7 @@ func (c *claudeCLI) run(ctx context.Context, configDir string, args ...string) (
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.path, args...)
 	cmd.Dir = c.workDir
+	hideWindow(cmd)
 	for _, kv := range os.Environ() {
 		// An API key here would make the CLI report on that key, not the subscription.
 		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") || strings.HasPrefix(kv, "ANTHROPIC_AUTH_TOKEN=") {

@@ -1,5 +1,5 @@
 {
-  "poll_minutes": 5,
+  "poll_seconds": 10,
   "listen": "127.0.0.1:8787",
   "accounts": [
     { "name": "Personal" },
