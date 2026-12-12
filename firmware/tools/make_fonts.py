@@ -15,7 +15,7 @@ ASCII = "".join(chr(c) for c in range(0x21, 0x7F))
 FONTS = [
     ("kFontHuge", 42, 700, "0123456789"),
     ("kFontFull", 33, 700, "01"),  # "100", which is too wide in the huge size
-    ("kFontLarge", 25, 650, "0123456789dhm<"),
+    ("kFontLarge", 25, 650, "0123456789dhm<%"),
     ("kFontMedium", 15, 600, ASCII),
     ("kFontSmall", 12, 500, ASCII),
 ]

@@ -1,36 +1,30 @@
-// Renders every screen to PNG with the same code that runs on the board.
-//   pio run -e sim -t exec                                  sample data, into ../docs/screens
-//   limitd status | .pio/build/sim/program my-limits.png    your own limits
+// Renders the screens to PNG with the same code that runs on the board.
+//   pio run -e sim -t exec                                  samples, into ../docs/screens
+//   limitd status | .pio/build/sim/program my-limits.png [face]   your own limits
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 
 #include "ui.h"
-
-static void save(LGFX_Sprite& canvas, const char* path) {
-  size_t size = 0;
-  void* png = canvas.createPng(&size, 0, 0, kWidth, kHeight);
-  FILE* file = png ? fopen(path, "wb") : nullptr;
-  if (!file || fwrite(png, 1, size, file) != size) {
-    fprintf(stderr, "cannot write %s\n", path);
-    exit(1);
-  }
-  fclose(file);
-  free(png);
-  printf("%s\n", path);
-}
-
-static void saveSample(LGFX_Sprite& canvas, const char* name) {
-  char path[64];
-  snprintf(path, sizeof(path), "../docs/screens/%s.png", name);
-  save(canvas, path);
-}
 
 static void load(const char* json, size_t length, Status& status) {
   if (const char* error = parseStatus(json, length, status)) {
     fprintf(stderr, "%s\n", error);
     exit(1);
   }
+}
+
+static void save(LGFX_Sprite& canvas, const std::string& path) {
+  size_t size = 0;
+  void* png = canvas.createPng(&size, 0, 0, canvas.width(), canvas.height());
+  FILE* file = png ? fopen(path.c_str(), "wb") : nullptr;
+  if (!file || fwrite(png, 1, size, file) != size) {
+    fprintf(stderr, "cannot write %s\n", path.c_str());
+    exit(1);
+  }
+  fclose(file);
+  free(png);
 }
 
 int main(int argc, char** argv) {
@@ -48,30 +42,52 @@ int main(int argc, char** argv) {
   static Status status{};
   LGFX_Sprite canvas;
   canvas.setColorDepth(16);
-  if (!canvas.createSprite(kWidth, kHeight)) return 1;
   uiBegin();
+  View view{0, 0, now, 4, true, "claude-status-ab12", "Wi-Fi not set up", 2300, 60000, nullptr};
 
   if (argc > 1) {
     static char input[8192];
     load(input, fread(input, 1, sizeof(input), stdin), status);
-    uiDraw(canvas, status, View{0, status.now, 0, true, "", ""});
+    canvas.createSprite(kLongSide, kShortSide);
+    view.now = status.now;
+    view.face = argc > 2 ? atoi(argv[2]) : 0;
+    uiDraw(canvas, status, view);
     save(canvas, argv[1]);
     return 0;
   }
-  load(json, strlen(json), status);
 
-  View view{0, now, 4, true, "claude-status-ab12.local", "Wi-Fi not set up"};
-  uiDrawWaiting(canvas, view);
-  saveSample(canvas, "waiting");
-  const char* const names[] = {"account", "account-low", "all-limits", "credits"};
-  for (view.page = 0; view.page < uiPageCount(status); view.page++) {
+  load(json, strlen(json), status);
+  for (const bool tall : {false, true}) {
+    canvas.deleteSprite();
+    if (!canvas.createSprite(tall ? kShortSide : kLongSide, tall ? kLongSide : kShortSide)) return 1;
+    const std::string end = tall ? "-tall.png" : ".png", dir = "../docs/screens/";
+    uiDrawWaiting(canvas, view);
+    save(canvas, dir + "waiting" + end);
+    for (view.face = 0; view.face < uiFaceCount(); view.face++) {
+      std::string name = uiFaceName(view.face);
+      for (char& ch : name) ch = tolower(ch);
+      uiDraw(canvas, status, view);
+      save(canvas, dir + name + end);
+      // Nearly empty and offline, to check the warning states.
+      const Status kept = status;
+      status.accounts[0].limits[0].used = 93;
+      uiDraw(canvas, status, view);
+      save(canvas, dir + name + "-low" + end);
+      status = kept;
+      View off = view;
+      off.silence = 7500;
+      off.now += 3 * 3600;
+      uiDraw(canvas, status, off);
+      save(canvas, dir + name + "-offline" + end);
+    }
+    view.face = 0;
+    view.page = 2;
     uiDraw(canvas, status, view);
-    saveSample(canvas, names[view.page]);
+    save(canvas, dir + "all-limits" + end);
+    view.page = 3;
+    uiDraw(canvas, status, view);
+    save(canvas, dir + "credits" + end);
+    view.page = 0;
   }
-  view.page = 0;
-  view.silence = 2 * 3600 + 300;
-  view.now = now + 3 * 3600;  // past the session reset
-  uiDraw(canvas, status, view);
-  saveSample(canvas, "offline");
   return 0;
 }

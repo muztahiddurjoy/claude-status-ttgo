@@ -8,3 +8,7 @@
 .pio/
 /web_server/limitd
 __pycache__/
+
+# Simulator output that is only for checking
+/docs/screens/*-low*.png
+/docs/screens/*-offline*.png
