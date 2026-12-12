@@ -3,27 +3,22 @@
 A desk gadget that shows how much of your Claude usage limit is left, on a LilyGO
 TTGO T-Display (ESP32).
 
-<p>
-  <img src="docs/screens/account.png" width="400" alt="Main screen: 83% of the session left, resets in 2h 57m, 74% of the week left">
-  <img src="docs/screens/credits.png" width="400" alt="API credit screen: $37.50 left on Claude API, $11.80 left on OpenRouter">
-</p>
+![Eight faces: rings, fuel gauges, liquid, LCD watch, battery, terminal, buddy, horizon](docs/screens/faces.png)
 
-- **Session limit** (5-hour window) with a live countdown to the reset
-- **Weekly limit** with its reset time, and a notch that shows whether you are ahead
-  of an even pace
-- **Several Claude accounts**, one page each
-- **API spend and credit** for the Claude API and OpenRouter (optional)
+- **Session limit** (5-hour window) with a live countdown, and the **weekly limit**
+- **Eight faces**, from car fuel gauges to a creature whose mood follows your limit,
+  in landscape and portrait
+- **Several Claude accounts**, and optional **API credit** for the Claude API and OpenRouter
 - Works over **USB**, or over **Wi-Fi** with the board on any other power source
+- **`limitd`**, a small program for **Linux, macOS and Windows** with a btop-like terminal app
 
-A small Go daemon, `limitd`, runs on the Linux machine where you use Claude Code. It
-uses about 8 MB of memory, opens no network port beyond localhost, and never reads
-your Claude login token.
+`limitd` runs in the background on the computer where you use Claude Code. It takes about
+8 MB of memory, opens no network port beyond localhost, and never reads your Claude login
+token.
+
+![The terminal app: limits with bars, a usage graph, the board and an event log](docs/screens/terminal-app.png)
 
 > Unofficial project, not affiliated with or endorsed by Anthropic.
->
-> **Status:** the daemon and the USB protocol are tested end to end against an emulated
-> board, and the screens are rendered by the same code in a simulator. Version 0.1.0
-> has not been confirmed on a physical board yet.
 
 ## How it works
 
@@ -33,88 +28,123 @@ your Claude login token.
  spend/credit APIs ---+                                    +-- Wi-Fi HTTP --> T-Display
 ```
 
-Every 5 minutes the daemon asks the Claude Code CLI for `/usage`. That is a local
-command: it makes no model call and uses none of your limit. The result is pushed to the
-board, which counts down by itself and shows a warning when updates stop.
-The reasoning is in [docs/PLAN.md](docs/PLAN.md).
+Every 10 seconds `limitd` asks the Claude Code CLI for `/usage`. That is a local command:
+it makes no model call and uses none of your limit. The result is pushed to the board, which
+counts down by itself and shows a warning when updates stop. The reasoning is in
+[docs/PLAN.md](docs/PLAN.md).
+
+Each check starts the CLI for about 1.6 seconds. At every 10 seconds that is roughly 10% of
+one CPU core, so on battery you may prefer 30 or 60 seconds.
 
 ## Set up
 
-You need a TTGO T-Display (the original ESP32 one, 240x135), a USB data cable, Linux
-with systemd, [Claude Code](https://code.claude.com) signed in with a subscription,
-[PlatformIO](https://platformio.org), Go 1.18 or later, and gcc.
+You need a LilyGO TTGO T-Display (the original ESP32 one, 240x135), a USB **data** cable, and
+[Claude Code](https://code.claude.com) signed in with a subscription.
+
+### 1. Install limitd
+
+Linux and macOS:
 
 ```bash
-git clone https://github.com/muztahiddurjoy/claude-status-ttgo
-cd claude-status-ttgo
-
-# 1. Flash the board
-(cd firmware && pio run -t upload)
-
-# 2. Build and install the daemon for your user (no root)
-./web_server/install.sh
-
-# 3. Link the board, and give it Wi-Fi if you like
-limitd pair
-
-# 4. Start now and at every login
-systemctl --user enable --now limitd
+curl -fsSL https://raw.githubusercontent.com/muztahiddurjoy/claude-status-ttgo/main/install.sh | sh
 ```
 
-If your serial port is refused, add yourself to the `dialout` group and log in again.
-If `limitd` is not found, add `~/.local/bin` to your `PATH`.
+Windows, in PowerShell:
 
-The daemon keeps the board's serial port open. Stop it before flashing again:
-`systemctl --user stop limitd`.
+```powershell
+irm https://raw.githubusercontent.com/muztahiddurjoy/claude-status-ttgo/main/install.ps1 | iex
+```
 
-### Buttons
+Both check the download and install for your user only. Or build it with Go 1.18 or later:
+`./web_server/install.sh`.
 
-| Button | Action |
+### 2. Flash the board
+
+With [PlatformIO](https://platformio.org):
+
+```bash
+cd firmware && pio run -t upload
+```
+
+Or download `claude-status-firmware.bin` from the
+[latest release](https://github.com/muztahiddurjoy/claude-status-ttgo/releases/latest) and run
+`esptool write_flash 0x0 claude-status-firmware.bin`. This file replaces everything on the
+board, so pair it again afterwards.
+
+### 3. Open the terminal app
+
+```bash
+limitd
+```
+
+Press `s` to start the background service, now and at every login. Press `p` to pair the
+board and give it Wi-Fi, if you like.
+
+## The board
+
+| Button | Press | Hold |
+| --- | --- | --- |
+| Left (GPIO 0) | Next face | Next page: other accounts, all limits, credit |
+| Right (GPIO 35) | Rotate by 90° | Brightness |
+
+![The same faces in portrait](docs/screens/faces-tall.png)
+
+On the limit bars, the white notch marks an even pace: if the bar ends to the right of it, you
+have used less than the time that has passed.
+
+## The terminal app
+
+| Key | Action |
 | --- | --- |
-| Left (GPIO 0) | Next page |
-| Right (GPIO 35) | Brightness |
+| `s` | Start or stop the background service |
+| `p` | Pair a board |
+| `c` | Settings: check interval, accounts, API credit |
+| `f` / `F` | Next or previous face |
+| `r` | Rotate the board |
+| `[` `]` | Brightness |
+| `space` | Check the limits now |
+| `q` | Quit. The service keeps running |
 
-## Configuration
-
-Everything is optional. Create `~/.config/limitd/config.json`, starting from
-[config.example.json](web_server/config.example.json), then run
-`systemctl --user restart limitd`.
-
-| Option | Meaning |
-| --- | --- |
-| `poll_minutes` | How often to read the limits, default 5. The board calls readings older than 20 minutes old |
-| `listen` | Local JSON endpoint, default `127.0.0.1:8787`, or `"off"` |
-| `claude_path` | Path of the `claude` binary, when it is not found automatically |
-| `accounts` | Up to 4. `config_dir` is that account's `CLAUDE_CONFIG_DIR` |
-| `credits` | Up to 3 pay-as-you-go platforms |
+Everything also works without it: `limitd start`, `stop`, `pair` and `status`.
 
 ### A second Claude account
 
-```bash
-CLAUDE_CONFIG_DIR=~/.claude-work claude    # sign in with the other account
-```
-
-Then list both under `accounts`, as in the example file.
+In settings, choose "Add a Claude account", with a folder of its own such as
+`~/.claude-work`. Then press `i` on it to sign in.
 
 ### API credit
 
-| Type | Shows | Key needed |
+| Platform | Shows | Key needed |
 | --- | --- | --- |
-| `anthropic` | This month's Claude API spend, against the `budget` you set | [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys), which individual Console accounts cannot create |
+| `anthropic` | This month's Claude API spend, against the budget you set | [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys), which individual Console accounts cannot create |
 | `openrouter` | Remaining credit | [Management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys) |
 
-Anthropic has no API for the prepaid balance, so "left" there means budget minus spend,
-and the figures can lag by several hours. Put each key in its own file and protect it
-with `chmod 600`; the daemon refuses files that others can read.
+Anthropic has no API for the prepaid balance, so "left" there means budget minus spend, and
+the figures can lag by several hours.
 
-### Live updates
+### Instant updates
 
-Claude Code can hand over the limits after every response, instead of every 5 minutes.
-Add this to `~/.claude/settings.json`, if you have no status line yet:
+Claude Code can also hand over the limits after every response. Add this to
+`~/.claude/settings.json`, if you have no status line yet:
 
 ```json
 { "statusLine": { "type": "command", "command": "~/.local/bin/limitd statusline" } }
 ```
+
+### Configuration file
+
+The terminal app writes `config.json` in `~/.config/limitd` (Linux),
+`~/Library/Application Support/limitd` (macOS) or `%AppData%\limitd` (Windows). You can edit it
+by hand too, and changes apply within seconds. See
+[config.example.json](web_server/config.example.json).
+
+| Option | Meaning |
+| --- | --- |
+| `poll_seconds` | Seconds between checks, default 10, at least 5 |
+| `listen` | Local address, default `127.0.0.1:8787`. `GET /api/status` there returns the limits as JSON |
+| `claude_path` | Path of the `claude` program, when it is not found automatically |
+| `accounts` | Up to 4. `config_dir` is that account's `CLAUDE_CONFIG_DIR` |
+| `credits` | Up to 3: `type`, `name`, `key_file`, `budget` |
 
 ## Privacy and security
 
@@ -126,15 +156,20 @@ Add this to `~/.claude/settings.json`, if you have no status line yet:
   unencrypted in flash, as most ESP32 devices do.
 - Wi-Fi updates are plain HTTP on your own network, and the board accepts them only with
   the random token from pairing.
+- API keys are kept in files that only you can read (on Windows, in your user profile).
+- Actions on the local address need a token from a file in the configuration folder, so a web
+  page in your browser cannot trigger them.
 
 ## Troubleshooting
 
 | Problem | Try |
 | --- | --- |
-| Board says "Waiting for limitd" | `journalctl --user -u limitd -n 20` |
+| Board says "Waiting" | Open `limitd`: is the service running and the board paired? |
 | Board says "No reading yet" | `limitd status`, then check that `claude -p "/usage"` prints limits |
-| Board says "offline" | The computer is asleep or on another network. `avahi-resolve -n <name>.local` should find the board |
-| No serial device found | Use a data cable, and look in `/dev/serial/by-id` |
+| Board says "offline" | The computer is asleep or on another network |
+| "Port in use" when flashing | Stop the service first: `limitd stop` |
+| "No permission" on Linux | `sudo usermod -aG dialout $USER`, then log in again |
+| No serial device found | Use a data cable. Windows and macOS may need the CH9102 or CP210x driver |
 
 The wording of `/usage` can change between Claude Code versions (tested with 2.1.346). If
 it does, the daemon logs an error and the board marks the data as old. The status line
@@ -143,7 +178,7 @@ method above keeps working, because its format is documented.
 ## Development
 
 ```bash
-cd web_server && go vet ./... && go test -race ./...
+cd web_server && go vet ./... && go test ./...
 
 cd firmware
 pio test -e native           # model tests, on your computer
@@ -154,8 +189,10 @@ limitd status | .pio/build/sim/program my-limits.png
 | Folder | Contents |
 | --- | --- |
 | [`firmware/`](firmware) | PlatformIO project: `lib/status` (model), `lib/ui` (screens), `src` (board), `sim` (simulator) |
-| [`web_server/`](web_server) | The `limitd` daemon, Go standard library only |
+| [`web_server/`](web_server) | The `limitd` program: background service and terminal app |
 | [`docs/`](docs) | Plan and screenshots |
+
+Pushing a tag such as `v0.2.0` builds and publishes a release.
 
 ## License
 
