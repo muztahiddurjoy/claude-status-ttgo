@@ -19,31 +19,48 @@ type collector struct {
 	cfg    Config
 	claude *claudeCLI
 
+	// Used by poll only.
+	planAt   []time.Time
+	problems []string
+
 	mu       sync.Mutex
 	accounts []Account
 	credits  []Credit // same order as cfg.Credits, unnamed until first read
 }
 
 func newCollector(cfg Config, claude *claudeCLI) *collector {
-	c := &collector{cfg: cfg, claude: claude, credits: make([]Credit, len(cfg.Credits))}
+	c := &collector{cfg: cfg, claude: claude, credits: make([]Credit, len(cfg.Credits)),
+		planAt: make([]time.Time, len(cfg.Accounts)), problems: make([]string, len(cfg.Accounts))}
 	for _, a := range cfg.Accounts {
 		c.accounts = append(c.accounts, Account{Name: a.Name, Limits: []Limit{}})
 	}
 	return c
 }
 
-// poll refreshes everything. A source that fails keeps its last reading, whose
-// as_of time lets the board mark it as old.
-func (c *collector) poll(ctx context.Context) {
+// planInterval is how often the subscription name is read. It rarely changes.
+const planInterval = time.Hour
+
+// poll refreshes every account and reports whether all of them worked. A source
+// that fails keeps its last reading, whose as_of time lets the board mark it as old.
+func (c *collector) poll(ctx context.Context) bool {
+	ok := true
 	for i, a := range c.cfg.Accounts {
 		limits, err := c.claude.usage(ctx, a.ConfigDir)
+		if ctx.Err() != nil {
+			return ok
+		}
 		if err != nil {
-			log.Printf("account %q: %v", a.Name, err)
+			c.logOnce(i, a.Name, err.Error())
+			ok = false
 			continue
 		}
-		plan, err := c.claude.plan(ctx, a.ConfigDir)
-		if err != nil {
-			log.Printf("account %q: %v", a.Name, err)
+		c.logOnce(i, a.Name, "")
+		plan := ""
+		if time.Since(c.planAt[i]) > planInterval {
+			if plan, err = c.claude.plan(ctx, a.ConfigDir); err != nil {
+				log.Printf("account %q: %v", a.Name, err)
+			}
+			c.planAt[i] = time.Now()
 		}
 		c.mu.Lock()
 		acc := &c.accounts[i]
@@ -53,6 +70,20 @@ func (c *collector) poll(ctx context.Context) {
 		}
 		c.mu.Unlock()
 	}
+	return ok
+}
+
+// logOnce logs a problem when it starts and when it ends, not on every check.
+func (c *collector) logOnce(i int, account, problem string) {
+	if problem == c.problems[i] {
+		return
+	}
+	if problem == "" {
+		log.Printf("account %q: working again", account)
+	} else {
+		log.Printf("account %q: %s", account, problem)
+	}
+	c.problems[i] = problem
 }
 
 // applyStatusline merges readings that Claude Code sent since the last poll.

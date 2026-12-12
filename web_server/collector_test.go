@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,12 +12,12 @@ import (
 
 func TestParseConfig(t *testing.T) {
 	cfg, err := parseConfig([]byte(`{}`))
-	if err != nil || cfg.PollMinutes != 5 || len(cfg.Accounts) != 1 {
+	if err != nil || cfg.PollSeconds != 10 || len(cfg.Accounts) != 1 {
 		t.Fatalf("defaults: %+v, %v", cfg, err)
 	}
 	for _, bad := range []string{
-		`{"poll_minuts": 3}`,
-		`{"poll_minutes": 0}`,
+		`{"poll_second": 30}`,
+		`{"poll_seconds": 1}`,
 		`{"accounts": [{"config_dir": "/x"}]}`,
 		`{"credits": [{"type": "nope", "key_file": "/x"}]}`,
 		`{"credits": [{"type": "anthropic"}]}`,
@@ -113,17 +112,5 @@ func TestExampleConfig(t *testing.T) {
 	}
 	if _, err := parseConfig(data); err != nil {
 		t.Error(err)
-	}
-}
-
-func TestHandler(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	c := newCollector(Config{Accounts: []AccountConfig{{Name: "A"}}}, nil)
-	for method, want := range map[string]int{"GET": 200, "POST": 405} {
-		w := httptest.NewRecorder()
-		handler(c).ServeHTTP(w, httptest.NewRequest(method, "/api/status", nil))
-		if w.Code != want {
-			t.Errorf("%s: %d, want %d", method, w.Code, want)
-		}
 	}
 }

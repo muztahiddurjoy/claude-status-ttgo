@@ -294,7 +294,7 @@ void nextPage() {
   if (pages < 2) return showToast("One page");
   page = (page + 1) % pages;
   shownAt = millis();
-  char message[16];
+  char message[28];
   snprintf(message, sizeof(message), "Page %d/%d", page + 1, pages);
   showToast(message);
 }

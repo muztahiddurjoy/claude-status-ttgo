@@ -11,21 +11,26 @@ import (
 	"time"
 )
 
-const appName = "limitd"
+const (
+	appName        = "limitd"
+	minPollSeconds = 5
+	maxAccounts    = 4
+	maxCredits     = 3
+)
 
 // Config is read from ~/.config/limitd/config.json. Every field is optional.
 type Config struct {
-	PollMinutes int              `json:"poll_minutes"`
-	Listen      string           `json:"listen"`      // loopback JSON endpoint, "off" disables it
-	ClaudePath  string           `json:"claude_path"` // found automatically when empty
+	PollSeconds int              `json:"poll_seconds"`
+	Listen      string           `json:"listen"`                // loopback JSON endpoint, "off" disables it
+	ClaudePath  string           `json:"claude_path,omitempty"` // found automatically when empty
 	Accounts    []AccountConfig  `json:"accounts"`
-	Credits     []ProviderConfig `json:"credits"`
+	Credits     []ProviderConfig `json:"credits,omitempty"`
 }
 
 // AccountConfig is one Claude login. ConfigDir is the CLAUDE_CONFIG_DIR it uses.
 type AccountConfig struct {
 	Name      string `json:"name"`
-	ConfigDir string `json:"config_dir"`
+	ConfigDir string `json:"config_dir,omitempty"`
 }
 
 // ProviderConfig is one pay-as-you-go platform.
@@ -33,11 +38,11 @@ type ProviderConfig struct {
 	Type    string  `json:"type"` // "anthropic" or "openrouter"
 	Name    string  `json:"name"`
 	KeyFile string  `json:"key_file"`
-	Budget  float64 `json:"budget"` // anthropic only: what the month's spend is shown against
+	Budget  float64 `json:"budget,omitempty"` // anthropic only: what the month's spend is shown against
 }
 
 func (c Config) pollInterval() time.Duration {
-	return time.Duration(c.PollMinutes) * time.Minute
+	return time.Duration(c.PollSeconds) * time.Second
 }
 
 func configDir() (string, error) {
@@ -48,12 +53,32 @@ func configDir() (string, error) {
 	return filepath.Join(base, appName), nil
 }
 
-func loadConfig() (Config, error) {
+func configPath() (string, error) {
 	dir, err := configDir()
+	return filepath.Join(dir, "config.json"), err
+}
+
+// save checks the configuration before replacing the file.
+func (c Config) save() error {
+	path, err := configPath()
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if _, err := parseConfig(data); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(data, '\n'))
+}
+
+func loadConfig() (Config, error) {
+	path, err := configPath()
 	if err != nil {
 		return Config{}, err
 	}
-	path := filepath.Join(dir, "config.json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		data = []byte("{}")
@@ -68,14 +93,17 @@ func loadConfig() (Config, error) {
 }
 
 func parseConfig(data []byte) (Config, error) {
-	cfg := Config{PollMinutes: 5, Listen: "127.0.0.1:8787"}
+	cfg := Config{PollSeconds: 10, Listen: "127.0.0.1:8787"}
 	dec := json.NewDecoder(strings.NewReader(string(data)))
 	dec.DisallowUnknownFields() // a misspelt option should not be ignored
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, err
 	}
-	if cfg.PollMinutes < 1 {
-		return Config{}, errors.New("poll_minutes must be at least 1")
+	if cfg.PollSeconds < minPollSeconds {
+		return Config{}, fmt.Errorf("poll_seconds must be at least %d", minPollSeconds)
+	}
+	if len(cfg.Accounts) > maxAccounts || len(cfg.Credits) > maxCredits {
+		return Config{}, fmt.Errorf("the board shows at most %d accounts and %d credits", maxAccounts, maxCredits)
 	}
 	if len(cfg.Accounts) == 0 {
 		cfg.Accounts = []AccountConfig{{Name: "Claude"}}
