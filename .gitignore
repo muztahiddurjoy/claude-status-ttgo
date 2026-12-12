@@ -2,7 +2,7 @@
 .claude/
 .vscode/
 .env
-*.local.toml
+*.key
 
 # Build output
 .pio/
