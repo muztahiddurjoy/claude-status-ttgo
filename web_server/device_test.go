@@ -78,3 +78,27 @@ func TestPushFallsBackToWiFi(t *testing.T) {
 		t.Error("want an error when only USB is paired and it is missing")
 	}
 }
+
+func TestSerialPortIsExclusiveUntilClosed(t *testing.T) {
+	_, path := openPTY(t)
+	other, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOCTTY, 0) // keeps the line alive
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	first, err := openSerial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() != 0 { // root ignores exclusive mode
+		if _, err := openSerial(path); err == nil || !strings.Contains(err.Error(), "in use") {
+			t.Errorf("second open: want an in-use error, got %v", err)
+		}
+	}
+	first.Close()
+	second, err := openSerial(path)
+	if err != nil {
+		t.Fatalf("open after close: %v", err)
+	}
+	second.Close()
+}

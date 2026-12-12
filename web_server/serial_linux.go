@@ -63,7 +63,16 @@ func setupPort(fd uintptr) error {
 	return nil
 }
 
-func (p *serialPort) Close() error { return p.f.Close() }
+// Close also gives up exclusive use, which otherwise lasts for as long as any
+// other program has the port open.
+func (p *serialPort) Close() error {
+	if conn, err := p.f.SyscallConn(); err == nil {
+		_ = conn.Control(func(fd uintptr) {
+			syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCNXCL, 0)
+		})
+	}
+	return p.f.Close()
+}
 
 // reply is everything the board can answer.
 type reply struct {

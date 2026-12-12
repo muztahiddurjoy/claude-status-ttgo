@@ -14,7 +14,7 @@ machine that runs Claude Code supplies the data.
 | Where do the limits come from? | `claude -p "/usage"` prints them without a model call (0 tokens, $0) | Poll the CLI. The daemon never reads the OAuth token |
 | Can it be more live? | Claude Code pipes `rate_limits` JSON to the status line command after each response | Optional `statusline` subcommand; the newest reading wins |
 | Is the CLI heavy? | ~220 MB for 4 s by default; ~175 MB for 1.6 s without plugins and MCP servers | Run it lean, briefly, every 5 minutes |
-| Which language idles smallest? | Node ~50 MB, Python ~15-20 MB, Go well under that, one binary, no runtime | Go, standard library only |
+| Which language idles smallest? | Node ~50 MB, Python ~15-20 MB, Go ~8 MB measured, one binary, no runtime | Go, standard library only |
 | Who connects to whom? | Desktop firewalls commonly block inbound LAN connections | The daemon pushes to the board. Nothing is opened on the laptop |
 | Is there an API for the Claude credit balance? | No. Only spend is available, and it needs an organization Admin key | Show spend against a budget you set |
 
@@ -24,10 +24,11 @@ machine that runs Claude Code supplies the data.
  claude -p "/usage" --+
  status line JSON ----+--> limitd (Go, systemd user service) --+-- USB serial --> T-Display
  spend/credit APIs ---+        |                               +-- Wi-Fi HTTP --> T-Display
-                               +--> http://127.0.0.1:8787 (JSON and preview)
+                               +--> http://127.0.0.1:8787/api/status (JSON)
 ```
 
-- **USB** works as soon as the board is plugged in, with no setup.
+- **USB** works whenever the paired board is plugged in. `limitd pair` remembers that
+  one board, so the daemon never opens other serial devices.
 - **Wi-Fi** is for any other power source. `limitd pair` sends the network
   credentials and a random token over USB once; later pushes must carry the token.
 - The payload carries the current time, so the board needs no NTP and no internet.

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -108,7 +109,12 @@ func run(ctx context.Context) error {
 		}()
 		defer srv.Close()
 	}
-	go every(ctx, c.cfg.pollInterval(), c.poll)
+	ready := make(chan struct{}) // closed after the first reading, so the board never gets an empty one
+	var once sync.Once
+	go every(ctx, c.cfg.pollInterval(), func(ctx context.Context) {
+		c.poll(ctx)
+		once.Do(func() { close(ready) })
+	})
 	if len(c.cfg.Credits) > 0 {
 		go every(ctx, creditInterval, c.pollCredits)
 	}
@@ -118,6 +124,7 @@ func run(ctx context.Context) error {
 		return nil
 	}
 
+	<-ready
 	l := newLink(*dev)
 	var last Snapshot
 	var pushed time.Time
