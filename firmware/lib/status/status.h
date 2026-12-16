@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-constexpr int kMaxAccounts = 4;
+constexpr int kMaxAccounts = 8;
 constexpr int kMaxLimits = 4;
 constexpr int kMaxCredits = 3;
 
@@ -41,6 +41,10 @@ struct Status {
 
 // Reads a daemon message. On failure returns a short reason and leaves `out` unchanged.
 const char* parseStatus(const char* json, size_t length, Status& out);
+
+// Position of the account called `name`, or 0 when there is none. When several
+// share the name, the one at `current` is preferred.
+int findAccount(const Status& status, const char* name, int current);
 
 // Percent left, 0 to 100. A window that has ended counts as full again.
 float percentLeft(const Limit& limit, int64_t now);

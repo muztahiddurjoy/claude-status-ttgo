@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <stdio.h>
+#include <string.h>
 
 namespace {
 
@@ -44,6 +45,15 @@ const char* parseStatus(const char* json, size_t length, Status& out) {
   }
   out = s;
   return nullptr;
+}
+
+int findAccount(const Status& status, const char* name, int current) {
+  const auto matches = [&](int i) { return i < status.accountCount && !strcmp(status.accounts[i].name, name); };
+  if (matches(current)) return current;
+  for (int i = 0; i < status.accountCount; i++) {
+    if (matches(i)) return i;
+  }
+  return 0;
 }
 
 float percentLeft(const Limit& limit, int64_t now) {

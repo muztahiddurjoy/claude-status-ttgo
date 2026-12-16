@@ -38,17 +38,35 @@ void testParseRejectsBadInput() {
 
 void testParseCapsSizes() {
   std::string json = R"({"v":1,"now":1,"accounts":[)";
-  for (int i = 0; i < 9; i++) {
+  for (int i = 0; i < 12; i++) {
     json += i ? "," : "";
     json += R"({"name":"a name that is far too long for the screen","limits":[{},{},{},{},{},{}]})";
   }
   json += R"(],"credits":[{},{},{},{},{}]})";
   Status s{};
   TEST_ASSERT_NULL(parseStatus(json.c_str(), json.size(), s));
+  TEST_ASSERT_EQUAL(8, kMaxAccounts);  // maxAccounts in limitd
   TEST_ASSERT_EQUAL(kMaxAccounts, s.accountCount);
   TEST_ASSERT_EQUAL(kMaxLimits, s.accounts[0].limitCount);
   TEST_ASSERT_EQUAL(kMaxCredits, s.creditCount);
   TEST_ASSERT_EQUAL(sizeof(s.accounts[0].name) - 1, strlen(s.accounts[0].name));
+}
+
+// The board keeps showing the same account when others appear, go or move.
+void testFindAccount() {
+  Status s{};
+  s.accountCount = 4;
+  const char* names[] = {"Claude", "Faisal", "Kidneymate", "Faisal"};
+  for (int i = 0; i < 4; i++) strcpy(s.accounts[i].name, names[i]);
+  TEST_ASSERT_EQUAL(2, findAccount(s, "Kidneymate", 0));
+  TEST_ASSERT_EQUAL(1, findAccount(s, "Faisal", 0));
+  TEST_ASSERT_EQUAL(3, findAccount(s, "Faisal", 3));  // of two with one name, the one on screen
+  TEST_ASSERT_EQUAL(0, findAccount(s, "gone", 2));
+  TEST_ASSERT_EQUAL(0, findAccount(s, "", 0));
+  s.accountCount = 2;
+  TEST_ASSERT_EQUAL(0, findAccount(s, "Kidneymate", 2));  // left over from the last message
+  s.accountCount = 0;
+  TEST_ASSERT_EQUAL(0, findAccount(s, "Claude", 0));
 }
 
 void testPercentLeft() {
@@ -92,6 +110,7 @@ int main() {
   RUN_TEST(testParse);
   RUN_TEST(testParseRejectsBadInput);
   RUN_TEST(testParseCapsSizes);
+  RUN_TEST(testFindAccount);
   RUN_TEST(testPercentLeft);
   RUN_TEST(testWindowElapsed);
   RUN_TEST(testFormat);
