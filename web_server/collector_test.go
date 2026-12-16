@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseConfig(t *testing.T) {
@@ -104,6 +105,57 @@ func TestPollAndStatusline(t *testing.T) {
 	want := []Limit{{"Session", 23.5, 1738425600, sessionWindow}}
 	if got := c.snapshot().Accounts[0].Limits; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestAccountsTakeTurns(t *testing.T) {
+	const interval = 10 * time.Second
+	now := time.Unix(1000, 0)
+	turns := make(turns, 3)
+	for i := range turns {
+		turns.done(i, true, now, interval)
+	}
+	// Account 1 has no login any more. Its first retries come no later than its
+	// usual turn, then it waits longer. The others must keep their pace.
+	checked := make([]int, 3)
+	var order []int
+	for step := 0; step < 360; step++ { // an hour
+		now = now.Add(interval)
+		i := turns.next(now)
+		if i < 0 {
+			t.Fatalf("nothing to do at step %d", step)
+		}
+		checked[i]++
+		if step < 5 {
+			order = append(order, i)
+		}
+		turns.done(i, i != 1, now, interval)
+	}
+	if want := []int{0, 1, 2, 0, 1}; !reflect.DeepEqual(order, want) {
+		t.Errorf("order %v, want %v", order, want)
+	}
+	if checked[0] < 160 || checked[2] < 160 {
+		t.Errorf("a failing account slowed the others down: %v", checked)
+	}
+	if checked[1] < 10 || checked[1] > 20 { // at most every 5 minutes in the end
+		t.Errorf("the failing account was checked %d times", checked[1])
+	}
+
+	turns.done(1, true, now, interval)
+	if got := turns.next(now.Add(interval)); got == 1 {
+		t.Error("a working account goes to the end of the queue")
+	}
+}
+
+func TestAFailingAccountAloneWaits(t *testing.T) {
+	now := time.Unix(1000, 0)
+	turns := make(turns, 1)
+	turns.done(0, false, now, 10*time.Second)
+	if got := turns.next(now.Add(10 * time.Second)); got != -1 {
+		t.Errorf("checked again too soon: %d", got)
+	}
+	if got := turns.next(now.Add(20 * time.Second)); got != 0 {
+		t.Errorf("not checked again: %d", got)
 	}
 }
 

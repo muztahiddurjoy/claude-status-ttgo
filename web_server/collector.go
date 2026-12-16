@@ -41,37 +41,72 @@ func newCollector(cfg Config, active []AccountConfig, claude *claudeCLI) *collec
 // planInterval is how often the subscription name is read. It rarely changes.
 const planInterval = time.Hour
 
-// poll refreshes every account and reports whether all of them worked. A source
-// that fails keeps its last reading, whose as_of time lets the board mark it as old.
-func (c *collector) poll(ctx context.Context) bool {
-	ok := true
-	for i, a := range c.active {
-		limits, err := c.claude.usage(ctx, a.ConfigDir)
-		if ctx.Err() != nil {
-			return ok
-		}
-		if err != nil {
-			c.logOnce(i, a.Name, err.Error())
-			ok = false
-			continue
-		}
-		c.logOnce(i, a.Name, "")
-		plan := ""
-		if time.Since(c.planAt[i]) > planInterval {
-			if plan, err = c.claude.plan(ctx, a.ConfigDir); err != nil {
-				log.Printf("account %q: %v", a.Name, err)
-			}
-			c.planAt[i] = time.Now()
-		}
-		c.mu.Lock()
-		acc := &c.accounts[i]
-		acc.Limits, acc.AsOf = limits, time.Now().Unix()
-		if plan != "" {
-			acc.Plan = plan
-		}
-		c.mu.Unlock()
+// poll refreshes every account.
+func (c *collector) poll(ctx context.Context) {
+	for i := range c.active {
+		c.check(ctx, i)
 	}
-	return ok
+}
+
+// check refreshes one account and reports whether that worked. An account that
+// fails keeps its last reading, whose as_of time lets the board mark it as old.
+func (c *collector) check(ctx context.Context, i int) bool {
+	a := c.active[i]
+	limits, err := c.claude.usage(ctx, a.ConfigDir)
+	if ctx.Err() != nil {
+		return false
+	}
+	if err != nil {
+		c.logOnce(i, a.Name, err.Error())
+		return false
+	}
+	c.logOnce(i, a.Name, "")
+	plan := ""
+	if time.Since(c.planAt[i]) > planInterval {
+		if plan, err = c.claude.plan(ctx, a.ConfigDir); err != nil {
+			log.Printf("account %q: %v", a.Name, err)
+		}
+		c.planAt[i] = time.Now()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	acc := &c.accounts[i]
+	acc.Limits, acc.AsOf = limits, time.Now().Unix()
+	if plan != "" {
+		acc.Plan = plan
+	}
+	return true
+}
+
+// turns decides which account is read next. Reading one at a time keeps the cost
+// the same for any number of accounts.
+type turns []struct {
+	last     time.Time
+	resting  time.Time // no check before this, after failures
+	failures int
+}
+
+// next returns the account that has waited longest, or -1 when all are resting.
+func (t turns) next(now time.Time) int {
+	next := -1
+	for i := range t {
+		if !now.Before(t[i].resting) && (next < 0 || t[i].last.Before(t[next].last)) {
+			next = i
+		}
+	}
+	return next
+}
+
+// done notes a check. Every failure in a row doubles the rest, so that a service
+// problem is not made worse and an expired login costs little.
+func (t turns) done(i int, ok bool, now time.Time, interval time.Duration) {
+	t[i].last = now
+	if ok {
+		t[i].failures, t[i].resting = 0, time.Time{}
+		return
+	}
+	t[i].failures++
+	t[i].resting = now.Add(backoff(interval, t[i].failures))
 }
 
 // logOnce logs a problem when it starts and when it ends, not on every check.

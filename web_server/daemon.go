@@ -270,26 +270,32 @@ type engine struct {
 	wake      chan struct{}
 }
 
-// pollLoop reads the limits at the configured interval. Failures wait longer
-// each time, so a service problem is not made worse.
+// pollLoop reads every account once, then one account per interval. A wake-up
+// reads them all again.
 func (e *engine) pollLoop(ctx context.Context, ready chan struct{}) {
 	interval := e.collector.cfg.pollInterval()
-	failures := 0
+	turns := make(turns, len(e.collector.active))
+	check := func(i int) { turns.done(i, e.collector.check(ctx, i), time.Now(), interval) }
+	everyone := true
 	for first := true; ctx.Err() == nil; first = false {
-		if e.collector.poll(ctx) {
-			failures = 0
-		} else {
-			failures++
+		if everyone {
+			for i := range turns {
+				check(i)
+			}
+		} else if i := turns.next(time.Now()); i >= 0 {
+			check(i)
 		}
 		e.daemon.history.add(e.collector.snapshot())
 		if first {
 			close(ready)
 		}
-		timer := time.NewTimer(backoff(interval, failures))
+		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
 		case <-e.wake:
+			everyone = true
 		case <-timer.C:
+			everyone = false
 		}
 		timer.Stop()
 	}
