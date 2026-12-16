@@ -140,9 +140,10 @@ The board should answer "which account has how much left?" with one button.
   appears by itself within seconds of signing in.
 - **`config.json` is for exceptions:** another name, another order, a folder somewhere else,
   or `"hidden": true`. Accounts listed there come first.
-- **One check per interval, in turn.** A check costs about 1.6 seconds of CPU time. Checking
-  six accounts every 10 seconds would keep most of a core busy, so six accounts are each read
-  once a minute instead. The status line method stays instant for all of them.
+- **One check per interval, in turn.** A check takes one to seven seconds and about 0.6
+  seconds of CPU time. Six accounts every 10 seconds would use a third of a core all day, so
+  six accounts are each read once a minute instead. The status line method stays instant for
+  all of them.
 - **The board remembers the account by name, not by number.** A new account can then appear
   in the middle of the list without changing what is on the screen.
 - **The message format is unchanged.** Boards with version 0.2 keep working with the new
