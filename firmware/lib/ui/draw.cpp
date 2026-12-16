@@ -49,6 +49,12 @@ int textWidth(Canvas& c, const lgfx::IFont& font, const char* value) {
   return c.textWidth(value);
 }
 
+const lgfx::IFont& fitText(Canvas& c, char* value, int room) {
+  const lgfx::IFont& font = textWidth(c, fontMedium, value) > room ? fontSmall : fontMedium;
+  while (value[0] && textWidth(c, font, value) > room) value[strlen(value) - 1] = 0;
+  return font;
+}
+
 // Drawn pixel by pixel, because the library's arcs have hard edges.
 void arc(Canvas& c, float cx, float cy, float radius, float width, float from, float to, uint32_t color) {
   if (to <= from) return;
@@ -139,8 +145,7 @@ void header(Canvas& c, const Status& s, const View& v, const char* title, const 
   const int room = c.width() - 2 * kMargin - textWidth(c, fontSmall, right) - 6;
   char name[24];
   snprintf(name, sizeof(name), "%s", title);
-  const lgfx::IFont& font = textWidth(c, fontMedium, name) > room ? fontSmall : fontMedium;
-  while (name[0] && textWidth(c, font, name) > room) name[strlen(name) - 1] = 0;
+  const lgfx::IFont& font = fitText(c, name, room);
   text(c, font, strong, Datum::middle_left, kMargin, 13, name);
   const int after = textWidth(c, font, name) + 7;
   if (tag[0] && after + textWidth(c, fontSmall, tag) <= room) {

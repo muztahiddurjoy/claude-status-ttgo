@@ -1,6 +1,6 @@
 // Renders the screens to PNG with the same code that runs on the board.
 //   pio run -e sim -t exec                                  samples, into ../docs/screens
-//   limitd status | .pio/build/sim/program my-limits.png [face]   your own limits
+//   limitd status | .pio/build/sim/program my-limits.png [face [account]]
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
   LGFX_Sprite canvas;
   canvas.setColorDepth(16);
   uiBegin();
-  View view{0, 0, now, 4, true, "claude-status-ab12", "Wi-Fi not set up", 2300, 60000, nullptr};
+  View view{0, 0, 0, now, 4, true, "claude-status-ab12", "Wi-Fi not set up", 2300, 60000, nullptr};
 
   if (argc > 1) {
     static char input[8192];
@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
     canvas.createSprite(kLongSide, kShortSide);
     view.now = status.now;
     view.face = argc > 2 ? atoi(argv[2]) : 0;
+    view.account = argc > 3 ? atoi(argv[3]) : 0;
     uiDraw(canvas, status, view);
     save(canvas, argv[1]);
     return 0;
@@ -81,10 +82,18 @@ int main(int argc, char** argv) {
       save(canvas, dir + name + "-offline" + end);
     }
     view.face = 0;
-    view.page = 2;
+    view.account = 1;
+    view.toast = "2/2 Work";
+    uiDraw(canvas, status, view);
+    save(canvas, dir + "account" + end);
+    view.toast = "8/8 nineteen characte";  // the longest one
+    uiDraw(canvas, status, view);
+    save(canvas, dir + "account-low" + end);
+    view.toast = nullptr;
+    view.page = 1;
     uiDraw(canvas, status, view);
     save(canvas, dir + "all-limits" + end);
-    view.page = 3;
+    view.account = 0;
     uiDraw(canvas, status, view);
     save(canvas, dir + "credits" + end);
     view.page = 0;

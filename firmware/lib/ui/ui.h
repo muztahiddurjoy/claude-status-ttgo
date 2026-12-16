@@ -12,7 +12,8 @@ constexpr int kShortSide = 135;
 // Everything the screens need besides the limits themselves.
 struct View {
   int face;
-  int page;
+  int account;          // position in Status::accounts
+  int page;             // 0 is the face, then what uiPageCount counts
   int64_t now;          // Unix time now, counted on from Status::now
   int32_t silence;      // seconds since the last message
   bool overUsb;         // how that message arrived
@@ -27,6 +28,6 @@ void uiBegin();
 int uiFaceCount();
 const char* uiFaceName(int face);
 uint32_t uiFrameTime(const View& view);  // milliseconds until the next redraw is useful
-int uiPageCount(const Status& status);
+int uiPageCount(const Status& status, int account);  // the face, all limits, credit
 void uiDraw(LGFX_Sprite& canvas, const Status& status, const View& view);
 void uiDrawWaiting(LGFX_Sprite& canvas, const View& view);

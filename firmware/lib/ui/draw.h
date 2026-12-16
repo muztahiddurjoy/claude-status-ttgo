@@ -29,6 +29,8 @@ uint32_t levelColor(float left);
 uint32_t blend(uint32_t from, uint32_t to, float amount);
 void text(Canvas& c, const lgfx::IFont& font, uint32_t color, Datum datum, int x, int y, const char* value);
 int textWidth(Canvas& c, const lgfx::IFont& font, const char* value);
+// Returns the medium or the small font, whichever fits. Shortens `value` if neither does.
+const lgfx::IFont& fitText(Canvas& c, char* value, int room);
 
 // Smooth arc with round ends. Angles are degrees clockwise from the top.
 void arc(Canvas& c, float cx, float cy, float radius, float width, float from, float to, uint32_t color);

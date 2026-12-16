@@ -76,9 +76,12 @@ void drawCredits(Canvas& c, const Status& s, const View& v) {
 }
 
 void drawToast(Canvas& c, const char* message) {
-  const int w = textWidth(c, fontMedium, message) + 24, x = (c.width() - w) / 2, y = c.height() - 32;
+  char value[32];
+  snprintf(value, sizeof(value), "%s", message);
+  const lgfx::IFont& font = fitText(c, value, c.width() - 28);
+  const int w = textWidth(c, font, value) + 24, x = (c.width() - w) / 2, y = c.height() - 32;
   c.fillSmoothRoundRect(x, y, w, 24, 12, kText);
-  text(c, fontMedium, kBackground, Datum::middle_center, c.width() / 2, y + 12, message);
+  text(c, font, kBackground, Datum::middle_center, c.width() / 2, y + 12, value);
 }
 
 }  // namespace
@@ -92,19 +95,21 @@ uint32_t uiFrameTime(const View& v) {
   return v.since < face.intro ? 40 : face.frameTime;
 }
 
-int uiPageCount(const Status& s) {
-  int pages = s.creditCount > 0 ? 1 : 0;
-  for (int i = 0; i < s.accountCount; i++) pages += s.accounts[i].limitCount > 2 ? 2 : 1;
-  return pages;
+int uiPageCount(const Status& s, int account) {
+  if (account >= s.accountCount) return s.creditCount > 0 ? 1 : 0;
+  return 1 + (s.accounts[account].limitCount > 2) + (s.creditCount > 0);
 }
 
 void uiDraw(Canvas& c, const Status& s, const View& v) {
   c.fillScreen(kBackground);
   int page = v.page;
-  for (int i = 0; i < s.accountCount && page >= 0; i++) {
-    const Account& a = s.accounts[i];
-    if (page-- == 0) (a.limitCount ? faceOf(v).draw : drawNoReading)(c, s, a, v);
-    if (a.limitCount > 2 && page-- == 0) drawAllLimits(c, s, a, v);
+  if (v.account < s.accountCount) {
+    const Account& a = s.accounts[v.account];
+    if (page-- == 0) {
+      (a.limitCount ? faceOf(v).draw : drawNoReading)(c, s, a, v);
+    } else if (a.limitCount > 2 && page-- == 0) {
+      drawAllLimits(c, s, a, v);
+    }
   }
   if (page == 0 && s.creditCount > 0) drawCredits(c, s, v);
   if (v.toast) drawToast(c, v.toast);
