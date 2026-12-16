@@ -62,7 +62,7 @@ func (m *tui) footer() string {
 		}
 		keys = []string{"p", "pair", "c", "settings", "f", "face", "r", "rotate", "[ ]", "light", "space", "check now", "s", service, "q", "quit"}
 	case modeSettings:
-		keys = []string{"↑↓", "choose", "←→", "change", "enter", "edit", "i", "sign in", "d", "remove", "esc", "back"}
+		keys = []string{"↑↓", "choose", "←→", "change", "enter", "edit", "i", "sign in", "d", "hide or remove", "esc", "back"}
 	case modePorts:
 		keys = []string{"↑↓", "choose", "enter", "pair", "r", "look again", "esc", "back"}
 	case modeForm:
@@ -219,13 +219,22 @@ func (m *tui) eventsView(rows, w int) string {
 func (m *tui) settingsView() string {
 	var lines []string
 	for i, it := range m.items() {
-		name, value := "", ""
+		name, value, note, folder := "", "", "", ""
 		switch it.kind {
 		case "poll":
 			name, value = "Check every", fmt.Sprintf("‹ %d seconds ›", m.cfg.PollSeconds)
 		case "account":
-			a := m.cfg.Accounts[it.index]
-			name, value = "Account", a.Name+"  "+nameOr(a.ConfigDir, "normal Claude folder")
+			a := m.accounts[it.index]
+			name, value = "Account", fmt.Sprintf("%-16s", a.Name)
+			folder = "  " + shortPath(claudeDir(a.ConfigDir))
+			switch {
+			case a.Hidden:
+				note = "  hidden"
+			case !a.SignedIn:
+				note = "  not signed in, press i"
+			case !a.Shown:
+				note = fmt.Sprintf("  the board has room for %d", maxAccounts)
+			}
 		case "credit":
 			p := m.cfg.Credits[it.index]
 			name, value = "API credit", nameOr(p.Name, p.Type)+"  "+p.Type
@@ -241,7 +250,7 @@ func (m *tui) settingsView() string {
 		if i == m.cursor {
 			cursor, style = styAccent.Render("▸ "), styBold
 		}
-		lines = append(lines, cursor+style.Render(fmt.Sprintf("%-14s", name))+" "+styMuted.Render(value))
+		lines = append(lines, cursor+style.Render(fmt.Sprintf("%-14s", name))+" "+styText.Render(value)+styWarn.Render(note)+styMuted.Render(folder))
 	}
 	if path, err := configPath(); err == nil {
 		lines = append(lines, "", "", styMuted.Render("Saved at once in "+path))

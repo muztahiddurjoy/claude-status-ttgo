@@ -15,8 +15,9 @@ import (
 	"time"
 )
 
+var checkEvery = 5 * time.Second // how soon a changed reading, setting or login is noticed
+
 const (
-	checkEvery  = 5 * time.Second  // how soon a changed reading or setting is noticed
 	pushEvery   = 30 * time.Second // regular update, which also tells the board we are alive
 	maxBackoff  = 5 * time.Minute
 	sampleEvery = int64(60)
@@ -168,7 +169,8 @@ func run(ctx context.Context) error {
 	return nil
 }
 
-// runOnce works with one configuration and returns when a file changes.
+// runOnce works with one configuration and returns when a file changes, or when
+// an account signs in or out.
 func (d *daemon) runOnce(parent context.Context) error {
 	files, err := fileTimes()
 	if err != nil {
@@ -178,6 +180,7 @@ func (d *daemon) runOnce(parent context.Context) error {
 	if err != nil {
 		return err
 	}
+	accounts := cfg.activeAccounts()
 	claude, err := newClaudeCLI(cfg.ClaudePath)
 	if err != nil {
 		return err
@@ -192,7 +195,7 @@ func (d *daemon) runOnce(parent context.Context) error {
 	defer workers.Wait()
 	defer cancel()
 
-	e := &engine{daemon: d, collector: newCollector(cfg, claude), wake: make(chan struct{}, 1)}
+	e := &engine{daemon: d, collector: newCollector(cfg, accounts, claude), wake: make(chan struct{}, 1)}
 	if dev != nil {
 		e.link = newLink(*dev)
 		defer e.link.close()
@@ -250,6 +253,10 @@ func (d *daemon) runOnce(parent context.Context) error {
 		}
 		if now != files {
 			log.Print("configuration changed, reloading")
+			return nil
+		}
+		if current := cfg.activeAccounts(); !reflect.DeepEqual(current, accounts) {
+			log.Printf("accounts are now %s", accountNames(current))
 			return nil
 		}
 	}

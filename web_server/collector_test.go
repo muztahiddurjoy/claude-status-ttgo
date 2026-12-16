@@ -12,7 +12,7 @@ import (
 
 func TestParseConfig(t *testing.T) {
 	cfg, err := parseConfig([]byte(`{}`))
-	if err != nil || cfg.PollSeconds != 10 || len(cfg.Accounts) != 1 {
+	if err != nil || cfg.PollSeconds != 10 || len(cfg.Accounts) != 0 {
 		t.Fatalf("defaults: %+v, %v", cfg, err)
 	}
 	for _, bad := range []string{
@@ -79,8 +79,7 @@ func TestPollAndStatusline(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	t.Setenv("ANTHROPIC_API_KEY", "must-not-reach-the-cli")
 	cli := fakeClaude(t)
-	cfg := Config{Accounts: []AccountConfig{{Name: "A", ConfigDir: "/a"}, {Name: "B", ConfigDir: "/broken"}}}
-	c := newCollector(cfg, cli)
+	c := newCollector(Config{}, []AccountConfig{{Name: "A", ConfigDir: "/a"}, {Name: "B", ConfigDir: "/broken"}}, cli)
 	c.poll(context.Background())
 
 	s := c.snapshot()

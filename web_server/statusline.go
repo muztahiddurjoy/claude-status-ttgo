@@ -49,11 +49,7 @@ func parseStatusInput(data []byte) ([]Limit, error) {
 
 // statusFile is where the status line command leaves its reading for the daemon.
 func statusFile(claudeConfigDir string) string {
-	if claudeConfigDir == "" {
-		home, _ := os.UserHomeDir()
-		claudeConfigDir = filepath.Join(home, ".claude")
-	}
-	sum := sha256.Sum256([]byte(filepath.Clean(claudeConfigDir)))
+	sum := sha256.Sum256([]byte(claudeDir(claudeConfigDir)))
 	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" {
 		dir, _ = os.UserCacheDir()

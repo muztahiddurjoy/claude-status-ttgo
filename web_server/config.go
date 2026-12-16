@@ -14,7 +14,7 @@ import (
 const (
 	appName        = "limitd"
 	minPollSeconds = 5
-	maxAccounts    = 4
+	maxAccounts    = 8 // kMaxAccounts in the firmware
 	maxCredits     = 3
 )
 
@@ -23,14 +23,15 @@ type Config struct {
 	PollSeconds int              `json:"poll_seconds"`
 	Listen      string           `json:"listen"`                // loopback JSON endpoint, "off" disables it
 	ClaudePath  string           `json:"claude_path,omitempty"` // found automatically when empty
-	Accounts    []AccountConfig  `json:"accounts"`
+	Accounts    []AccountConfig  `json:"accounts,omitempty"`    // others are found, see allAccounts
 	Credits     []ProviderConfig `json:"credits,omitempty"`
 }
 
 // AccountConfig is one Claude login. ConfigDir is the CLAUDE_CONFIG_DIR it uses.
 type AccountConfig struct {
 	Name      string `json:"name"`
-	ConfigDir string `json:"config_dir,omitempty"`
+	ConfigDir string `json:"config_dir,omitempty"` // empty for the normal folder
+	Hidden    bool   `json:"hidden,omitempty"`
 }
 
 // ProviderConfig is one pay-as-you-go platform.
@@ -102,17 +103,22 @@ func parseConfig(data []byte) (Config, error) {
 	if cfg.PollSeconds < minPollSeconds {
 		return Config{}, fmt.Errorf("poll_seconds must be at least %d", minPollSeconds)
 	}
-	if len(cfg.Accounts) > maxAccounts || len(cfg.Credits) > maxCredits {
-		return Config{}, fmt.Errorf("the board shows at most %d accounts and %d credits", maxAccounts, maxCredits)
-	}
-	if len(cfg.Accounts) == 0 {
-		cfg.Accounts = []AccountConfig{{Name: "Claude"}}
-	}
+	shown := 0
 	for i := range cfg.Accounts {
-		if cfg.Accounts[i].Name == "" {
+		a := &cfg.Accounts[i]
+		if a.Name == "" {
 			return Config{}, fmt.Errorf("account %d needs a name", i+1)
 		}
-		cfg.Accounts[i].ConfigDir = expandHome(cfg.Accounts[i].ConfigDir)
+		a.ConfigDir = expandHome(a.ConfigDir)
+		if claudeDir(a.ConfigDir) == claudeDir("") {
+			a.ConfigDir = "" // Claude Code treats its normal folder differently when it is named
+		}
+		if !a.Hidden {
+			shown++
+		}
+	}
+	if shown > maxAccounts || len(cfg.Credits) > maxCredits {
+		return Config{}, fmt.Errorf("the board shows at most %d accounts and %d credits", maxAccounts, maxCredits)
 	}
 	for i := range cfg.Credits {
 		p := &cfg.Credits[i]
@@ -134,6 +140,15 @@ func expandHome(path string) string {
 		}
 	}
 	return path
+}
+
+// shortPath is the opposite of expandHome, for showing a path.
+func shortPath(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || !strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return path
+	}
+	return "~" + path[len(home):]
 }
 
 // writeFileAtomic replaces path in one step, readable only by the user.

@@ -83,7 +83,7 @@ func printStatus(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c := newCollector(cfg, claude)
+	c := newCollector(cfg, cfg.activeAccounts(), claude)
 	c.poll(ctx)
 	c.pollCredits(ctx)
 	enc := json.NewEncoder(os.Stdout)

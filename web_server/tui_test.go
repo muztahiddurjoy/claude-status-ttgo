@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -79,12 +81,71 @@ func TestSettingsAreSaved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.PollSeconds != 15 || len(cfg.Accounts) != 2 || cfg.Accounts[1] != (AccountConfig{"Work", "/w"}) {
+	if cfg.PollSeconds != 15 || len(cfg.Accounts) != 2 || cfg.Accounts[1] != (AccountConfig{Name: "Work", ConfigDir: "/w"}) {
 		t.Fatalf("saved %+v (notice %q)", cfg, m.notice)
 	}
 	keys(m, "d") // the cursor is on the new account
 	if cfg, _ = loadConfig(); len(cfg.Accounts) != 1 {
 		t.Errorf("not removed: %+v", cfg.Accounts)
+	}
+}
+
+func TestFoundAccountsInSettings(t *testing.T) {
+	dir := home(t, ".claude+", ".claude-empty", ".claude-office+")
+	office, empty := filepath.Join(dir, ".claude-office"), filepath.Join(dir, ".claude-empty")
+	saved := func() Config {
+		t.Helper()
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	m := sampleTUI(100, 30)
+	keys(m, "c")
+	for _, want := range []string{"Claude", "Empty", "not signed in", "Office"} {
+		if !strings.Contains(m.View(), want) {
+			t.Errorf("settings do not show %q:\n%s", want, m.View())
+		}
+	}
+
+	// Renaming keeps the order on the board, and leaves out the folder without a login.
+	keys(m, "down", "down", "down", "enter", "2", "enter", "enter")
+	want := []AccountConfig{{Name: "Claude"}, {Name: "Office2", ConfigDir: office}}
+	if got := saved(); !reflect.DeepEqual(got.Accounts, want) || !reflect.DeepEqual(got.activeAccounts(), want) {
+		t.Fatalf("after the new name: %+v (notice %q)", got.Accounts, m.notice)
+	}
+
+	// A found folder cannot be removed, so it is hidden, and shown again.
+	keys(m, "d")
+	if got := names(saved().activeAccounts()); !reflect.DeepEqual(got, []string{"Claude"}) {
+		t.Errorf("after hiding: %q (notice %q)", got, m.notice)
+	}
+	if !strings.Contains(m.View(), "hidden") {
+		t.Error("the hidden account must stay in the list")
+	}
+	keys(m, "d")
+	if got := names(saved().activeAccounts()); !reflect.DeepEqual(got, []string{"Claude", "Office2"}) {
+		t.Errorf("after showing it again: %q", got)
+	}
+
+	// Hiding the one without a login changes nothing on the board.
+	keys(m, "down", "d")
+	if got := saved().Accounts; len(got) != 3 || got[2] != (AccountConfig{Name: "Empty", ConfigDir: empty, Hidden: true}) {
+		t.Errorf("hidden without a login: %+v", got)
+	}
+}
+
+func TestTheLastAccountStays(t *testing.T) {
+	home(t, ".claude+")
+	m := sampleTUI(100, 30)
+	keys(m, "c", "down", "d")
+	if !m.noticeBad {
+		t.Error("want a message")
+	}
+	cfg, err := loadConfig()
+	if err != nil || len(cfg.Accounts) != 0 {
+		t.Errorf("%+v, %v", cfg, err)
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +74,7 @@ func TestControlAccess(t *testing.T) {
 	isolate(t)
 	stopped := false
 	d := &daemon{token: "secret", stop: func() { stopped = true }, history: &history{}}
-	e := &engine{daemon: d, collector: newCollector(Config{Accounts: []AccountConfig{{Name: "A"}}}, nil), wake: make(chan struct{}, 1)}
+	e := &engine{daemon: d, collector: newCollector(Config{}, []AccountConfig{{Name: "A"}}, nil), wake: make(chan struct{}, 1)}
 	for _, tc := range []struct {
 		method, path, host, token string
 		want                      int
@@ -146,6 +148,59 @@ func TestDaemonStartsAnswersAndStops(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Error("run did not return")
 	}
+}
+
+func TestDaemonNoticesANewLogin(t *testing.T) {
+	dir := home(t, ".claude+", ".claude-office")
+	t.Setenv("LIMITD_FAKE_CLAUDE", "1")
+	defer func(d time.Duration) { checkEvery = d }(checkEvery)
+	checkEvery = 20 * time.Millisecond
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (Config{PollSeconds: 60, Listen: freeAddress(t), ClaudePath: exe}).save(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	wait := func(want ...string) {
+		t.Helper()
+		var got []string
+		for i := 0; i < 200; i++ {
+			var s Snapshot
+			got = nil
+			if callDaemon("GET", "/api/status", nil, &s) == nil {
+				for _, a := range s.Accounts {
+					if len(a.Limits) > 0 {
+						got = append(got, a.Name)
+					}
+				}
+			}
+			if reflect.DeepEqual(got, want) {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("accounts with a reading: %q, want %q", got, want)
+	}
+	wait("Claude")
+	login := filepath.Join(dir, ".claude-office", ".credentials.json")
+	if err := os.WriteFile(login, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait("Claude", "Office")
+	if err := os.Remove(login); err != nil {
+		t.Fatal(err)
+	}
+	wait("Claude")
 }
 
 func TestOldDaemonIsReported(t *testing.T) {

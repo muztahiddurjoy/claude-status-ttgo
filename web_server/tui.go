@@ -53,11 +53,12 @@ type tui struct {
 	noticeBad bool
 	busy      string
 
-	cfg    Config
-	cursor int
-	ports  []string
-	form   *form
-	pair   *pairing
+	cfg      Config
+	accounts []accountInfo // of cfg, read again only when something changes, so the cursor stays put
+	cursor   int
+	ports    []string
+	form     *form
+	pair     *pairing
 }
 
 type (
@@ -123,8 +124,11 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = msg.err
 	case resultMsg:
 		m.say(msg.text, msg.err)
-		if m.mode == modeBusy {
+		switch m.mode {
+		case modeBusy:
 			m.mode = modeMain
+		case modeSettings: // back from signing in
+			m.accounts = m.cfg.allAccounts()
 		}
 		return m, fetchState
 	case pairReadyMsg:
@@ -359,10 +363,14 @@ type item struct {
 
 func (m *tui) items() []item {
 	list := []item{{"poll", 0}}
-	for i := range m.cfg.Accounts {
+	shown := 0
+	for i, a := range m.accounts {
 		list = append(list, item{"account", i})
+		if a.Shown {
+			shown++
+		}
 	}
-	if len(m.cfg.Accounts) < maxAccounts {
+	if shown < maxAccounts {
 		list = append(list, item{"add-account", 0})
 	}
 	for i := range m.cfg.Credits {
@@ -380,7 +388,7 @@ func (m *tui) openSettings() tea.Cmd {
 		m.say("", err)
 		return nil
 	}
-	m.cfg, m.cursor, m.mode = cfg, 0, modeSettings
+	m.cfg, m.accounts, m.cursor, m.mode = cfg, cfg.allAccounts(), 0, modeSettings
 	return nil
 }
 
@@ -389,7 +397,7 @@ func (m *tui) saveConfig(next Config, text string) error {
 	if err := next.save(); err != nil {
 		return err
 	}
-	m.cfg = next
+	m.cfg, m.accounts = next, next.allAccounts()
 	m.cursor = clamp(m.cursor, 0, len(m.items())-1)
 	m.say(text, nil)
 	return nil
@@ -433,10 +441,33 @@ func (m *tui) settingsKey(key string) tea.Cmd {
 		m.remove(it)
 	case "i":
 		if it.kind == "account" {
-			return m.signIn(m.cfg.Accounts[it.index])
+			return m.signIn(m.accounts[it.index].AccountConfig)
 		}
 	}
 	return nil
+}
+
+// accountsToSave is the list for config.json when account `index` is edited. It
+// also gets the others on the board, so that the order there does not change.
+func (m *tui) accountsToSave(index int) (list []AccountConfig, at int) {
+	for i, a := range m.accounts {
+		if i == index {
+			at = len(list)
+		}
+		if a.Saved || a.Shown || i == index {
+			list = append(list, a.AccountConfig)
+		}
+	}
+	return list, at
+}
+
+// follow puts the cursor on an account, which may have moved in the list.
+func (m *tui) follow(configDir string) {
+	for i, it := range m.items() {
+		if it.kind == "account" && claudeDir(m.accounts[it.index].ConfigDir) == claudeDir(configDir) {
+			m.cursor = i
+		}
+	}
 }
 
 func (m *tui) remove(it item) {
@@ -444,13 +475,28 @@ func (m *tui) remove(it item) {
 	var err error
 	switch it.kind {
 	case "account":
-		if len(next.Accounts) == 1 {
+		a := m.accounts[it.index]
+		if others := len(m.cfg.activeAccounts()) - 1; a.Shown && others == 0 {
 			m.say("", errors.New("keep at least one account"))
 			return
 		}
-		name := next.Accounts[it.index].Name
-		next.Accounts = append(append([]AccountConfig{}, next.Accounts[:it.index]...), next.Accounts[it.index+1:]...)
-		err = m.saveConfig(next, "Removed "+name+". Its login is untouched.")
+		list, at := m.accountsToSave(it.index)
+		text := ""
+		switch {
+		case !a.Found:
+			list = append(list[:at], list[at+1:]...)
+			text = "Removed " + a.Name + ". Its login is untouched."
+		case a.Hidden:
+			list[at].Hidden = false
+			text = a.Name + " is shown on the board again"
+		default:
+			list[at].Hidden = true
+			text = "Hid " + a.Name + ". Press d again to show it."
+		}
+		next.Accounts = list
+		if err = m.saveConfig(next, text); err == nil {
+			m.follow(a.ConfigDir)
+		}
 	case "credit":
 		next.Credits = append(append([]ProviderConfig{}, next.Credits[:it.index]...), next.Credits[it.index+1:]...)
 		err = m.saveConfig(next, "Removed. The key file is kept in "+filepath.Dir(m.cfg.Credits[it.index].KeyFile))
@@ -464,29 +510,34 @@ func (m *tui) accountForm(index int) *form {
 	var a AccountConfig
 	title := "Add a Claude account"
 	if index >= 0 {
-		a, title = m.cfg.Accounts[index], "Edit account"
+		a, title = m.accounts[index].AccountConfig, "Edit account"
 	}
 	return &form{
 		title: title,
-		note:  "Each extra account needs its own folder. Press i on it afterwards to sign in.",
+		note:  "Folders named like ~/.claude-work are found by themselves. Add one here to keep it elsewhere.",
 		back:  modeSettings,
 		fields: []field{
 			newField("Name", "shown on the board", a.Name, false),
 			newField("Claude folder", "empty for the normal one, else for example ~/.claude-work", a.ConfigDir, false),
 		},
 		submit: func(v []string) (tea.Cmd, error) {
-			next := m.cfg
-			next.Accounts = append([]AccountConfig{}, next.Accounts...)
-			a := AccountConfig{Name: v[0], ConfigDir: expandHome(v[1])}
-			if a.Name == "" {
+			edited := AccountConfig{Name: v[0], ConfigDir: expandHome(v[1]), Hidden: a.Hidden}
+			if edited.Name == "" {
 				return nil, errors.New("the account needs a name")
 			}
+			next := m.cfg
+			list, at := m.accountsToSave(index)
 			if index >= 0 {
-				next.Accounts[index] = a
+				list[at] = edited
 			} else {
-				next.Accounts = append(next.Accounts, a)
+				list = append(list, edited)
 			}
-			return nil, m.saveConfig(next, "Saved "+a.Name)
+			next.Accounts = list
+			if err := m.saveConfig(next, "Saved "+edited.Name); err != nil {
+				return nil, err
+			}
+			m.follow(edited.ConfigDir)
+			return nil, nil
 		},
 	}
 }
@@ -564,5 +615,8 @@ func (m *tui) signIn(a AccountConfig) tea.Cmd {
 	}
 	cmd := exec.Command(path, "auth", "login")
 	cmd.Env = accountEnv(a.ConfigDir)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg { return resultMsg{"Signed in to " + a.Name, err} })
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		_ = callDaemon("POST", "/api/poll", nil, nil) // no service is fine: it reads everything when it starts
+		return resultMsg{"Signed in to " + a.Name, err}
+	})
 }

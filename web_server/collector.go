@@ -17,6 +17,7 @@ const resetSlack = 5 * 60
 // collector keeps the latest reading of every account and credit source.
 type collector struct {
 	cfg    Config
+	active []AccountConfig // the accounts to read, which are more than cfg lists
 	claude *claudeCLI
 
 	// Used by poll only.
@@ -24,14 +25,14 @@ type collector struct {
 	problems []string
 
 	mu       sync.Mutex
-	accounts []Account
-	credits  []Credit // same order as cfg.Credits, unnamed until first read
+	accounts []Account // same order as active
+	credits  []Credit  // same order as cfg.Credits, unnamed until first read
 }
 
-func newCollector(cfg Config, claude *claudeCLI) *collector {
-	c := &collector{cfg: cfg, claude: claude, credits: make([]Credit, len(cfg.Credits)),
-		planAt: make([]time.Time, len(cfg.Accounts)), problems: make([]string, len(cfg.Accounts))}
-	for _, a := range cfg.Accounts {
+func newCollector(cfg Config, active []AccountConfig, claude *claudeCLI) *collector {
+	c := &collector{cfg: cfg, active: active, claude: claude, credits: make([]Credit, len(cfg.Credits)),
+		planAt: make([]time.Time, len(active)), problems: make([]string, len(active))}
+	for _, a := range active {
 		c.accounts = append(c.accounts, Account{Name: a.Name, Limits: []Limit{}})
 	}
 	return c
@@ -44,7 +45,7 @@ const planInterval = time.Hour
 // that fails keeps its last reading, whose as_of time lets the board mark it as old.
 func (c *collector) poll(ctx context.Context) bool {
 	ok := true
-	for i, a := range c.cfg.Accounts {
+	for i, a := range c.active {
 		limits, err := c.claude.usage(ctx, a.ConfigDir)
 		if ctx.Err() != nil {
 			return ok
@@ -88,7 +89,7 @@ func (c *collector) logOnce(i int, account, problem string) {
 
 // applyStatusline merges readings that Claude Code sent since the last poll.
 func (c *collector) applyStatusline() {
-	for i, a := range c.cfg.Accounts {
+	for i, a := range c.active {
 		data, err := os.ReadFile(statusFile(a.ConfigDir))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
