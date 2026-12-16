@@ -8,7 +8,8 @@ TTGO T-Display (ESP32).
 - **Session limit** (5-hour window) with a live countdown, and the **weekly limit**
 - **Eight faces**, from car fuel gauges to a creature whose mood follows your limit,
   in landscape and portrait
-- **Several Claude accounts**, and optional **API credit** for the Claude API and OpenRouter
+- **Several Claude accounts**, found automatically, with a button to switch between them
+- Optional **API credit** for the Claude API and OpenRouter
 - Works over **USB**, or over **Wi-Fi** with the board on any other power source
 - **`limitd`**, a small program for **Linux, macOS and Windows** with a btop-like terminal app
 
@@ -28,13 +29,14 @@ token.
  spend/credit APIs ---+                                    +-- Wi-Fi HTTP --> T-Display
 ```
 
-Every 10 seconds `limitd` asks the Claude Code CLI for `/usage`. That is a local command:
+Every 10 seconds `limitd` asks the Claude Code CLI for `/usage`. Several accounts take turns,
+so with three of them each is read every 30 seconds. That is a local command:
 it makes no model call and uses none of your limit. The result is pushed to the board, which
 counts down by itself and shows a warning when updates stop. The reasoning is in
 [docs/PLAN.md](docs/PLAN.md).
 
-Each check starts the CLI for about 1.6 seconds. At every 10 seconds that is roughly 10% of
-one CPU core, so on battery you may prefer 30 or 60 seconds.
+Each check starts the CLI for a second or more. At every 10 seconds that is roughly 5 to 10% of
+one CPU core, whatever the number of accounts, so on battery you may prefer 30 or 60 seconds.
 
 ## Set up
 
@@ -84,8 +86,16 @@ board and give it Wi-Fi, if you like.
 
 | Button | Press | Hold |
 | --- | --- | --- |
-| Left (GPIO 0) | Next face | Next page: other accounts, all limits, credit |
+| Left (GPIO 0) | Next Claude account | More: all limits of this account, credit |
 | Right (GPIO 35) | Rotate by 90° | Brightness |
+
+![One account, and the next one just after pressing the left button](docs/screens/accounts.png)
+
+The face is changed in the terminal app, with `f`. The board remembers the account, the face
+and the rotation when it loses power.
+
+Boards with firmware 0.2 also work with this version of `limitd`, but there the left button
+still changes the face. [Flash the board](#2-flash-the-board) to get the new buttons.
 
 ![The same faces in portrait](docs/screens/faces-tall.png)
 
@@ -107,10 +117,26 @@ have used less than the time that has passed.
 
 Everything also works without it: `limitd start`, `stop`, `pair` and `status`.
 
-### A second Claude account
+### Several Claude accounts
 
-In settings, choose "Add a Claude account", with a folder of its own such as
-`~/.claude-work`. Then press `i` on it to sign in.
+Claude Code keeps each login in its own folder when you give it one, for example with an alias
+in `~/.bashrc`:
+
+```bash
+alias claude-work='CLAUDE_CONFIG_DIR=~/.claude-work claude'
+```
+
+`limitd` finds `~/.claude` and every folder named like `~/.claude-work` by itself. An account
+appears on the board within seconds of signing in, and goes when you sign out. Up to 8 fit.
+
+Press `c` for the list of folders. There you can
+
+- press `enter` to change the name on the board, which is the folder's name at first
+- press `i` to sign in
+- press `d` to hide an account, or to show it again
+- choose "Add a Claude account" for a folder with another name or in another place
+
+![The terminal app with three accounts in a table](docs/screens/terminal-app-accounts.png)
 
 ### API credit
 
@@ -125,7 +151,8 @@ the figures can lag by several hours.
 ### Instant updates
 
 Claude Code can also hand over the limits after every response. Add this to
-`~/.claude/settings.json`, if you have no status line yet:
+`~/.claude/settings.json`, if you have no status line yet. Every account has its own
+`settings.json`, in its own folder:
 
 ```json
 { "statusLine": { "type": "command", "command": "~/.local/bin/limitd statusline" } }
@@ -143,13 +170,14 @@ by hand too, and changes apply within seconds. See
 | `poll_seconds` | Seconds between checks, default 10, at least 5 |
 | `listen` | Local address, default `127.0.0.1:8787`. `GET /api/status` there returns the limits as JSON |
 | `claude_path` | Path of the `claude` program, when it is not found automatically |
-| `accounts` | Up to 4. `config_dir` is that account's `CLAUDE_CONFIG_DIR` |
+| `accounts` | Only for what is not found automatically, or should differ: `name`, `config_dir` (that account's `CLAUDE_CONFIG_DIR`), `hidden`. These come first on the board, in this order |
 | `credits` | Up to 3: `type`, `name`, `key_file`, `budget` |
 
 ## Privacy and security
 
-- The daemon runs the `claude` CLI and lets it authenticate. It does not open
-  `~/.claude/.credentials.json`.
+- The daemon runs the `claude` CLI and lets it authenticate. It checks that
+  `.credentials.json` exists in a Claude folder, but does not open it. On macOS, where there is
+  no such file, it looks in `.claude.json` for an account.
 - The board receives account labels, plan names, percentages, reset times and dollar
   amounts. It never receives keys.
 - `limitd pair` sends the Wi-Fi password over the USB cable. The board stores it
@@ -166,6 +194,7 @@ by hand too, and changes apply within seconds. See
 | --- | --- |
 | Board says "Waiting" | Open `limitd`: is the service running and the board paired? |
 | Board says "No reading yet" | `limitd status`, then check that `claude -p "/usage"` prints limits |
+| An account is missing | Press `c` in `limitd`: is it signed in, and not hidden? |
 | Board says "offline" | The computer is asleep or on another network |
 | "Port in use" when flashing | Stop the service first: `limitd stop` |
 | "No permission" on Linux | `sudo usermod -aG dialout $USER`, then log in again |
@@ -183,7 +212,7 @@ cd web_server && go vet ./... && go test ./...
 cd firmware
 pio test -e native           # model tests, on your computer
 pio run -e sim -t exec       # render every screen to docs/screens (needs libsdl2-dev)
-limitd status | .pio/build/sim/program my-limits.png
+limitd status | .pio/build/sim/program my-limits.png 1 0   # face 1, account 0
 ```
 
 | Folder | Contents |
@@ -192,7 +221,7 @@ limitd status | .pio/build/sim/program my-limits.png
 | [`web_server/`](web_server) | The `limitd` program: background service and terminal app |
 | [`docs/`](docs) | Plan and screenshots |
 
-Pushing a tag such as `v0.2.0` builds and publishes a release.
+Pushing a tag such as `v0.3.0` builds and publishes a release.
 
 ## License
 

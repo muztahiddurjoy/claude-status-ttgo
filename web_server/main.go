@@ -12,7 +12,7 @@ import (
 )
 
 // version is the release, also sent as the User-Agent. Release builds set it.
-var version = "0.2.0-dev"
+var version = "0.3.0-dev"
 
 const help = `limitd shows Claude usage limits on a TTGO T-Display.
 
