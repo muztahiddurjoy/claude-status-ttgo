@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -119,5 +120,29 @@ func TestHasProfile(t *testing.T) {
 		if got := hasProfile(path); got != want {
 			t.Errorf("%s: %v", text, got)
 		}
+	}
+}
+
+// The firmware refuses messages over kMaxMessage.
+func TestFullMessageFitsTheBoard(t *testing.T) {
+	const kMaxMessage = 4096
+	s := Snapshot{Version: 1, Now: 1797097350, TZ: 21600}
+	for i := 0; i < maxAccounts; i++ {
+		a := Account{Name: "nineteen characters", Plan: "Enterprise", AsOf: 1797097350}
+		for j := 0; j < 4; j++ {
+			a.Limits = append(a.Limits, Limit{"Sonnet 4.5 week", 26.512345678, 1797541200, weekWindow})
+		}
+		s.Accounts = append(s.Accounts, a)
+	}
+	for i := 0; i < maxCredits; i++ {
+		s.Credits = append(s.Credits, Credit{"nineteen characters", 1234.5678901234, 5000.25})
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d bytes", len(data))
+	if len(data) > kMaxMessage {
+		t.Errorf("%d bytes, the board takes %d", len(data), kMaxMessage)
 	}
 }
