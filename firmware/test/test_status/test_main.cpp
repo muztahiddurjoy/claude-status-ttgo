@@ -56,15 +56,15 @@ void testParseCapsSizes() {
 void testFindAccount() {
   Status s{};
   s.accountCount = 4;
-  const char* names[] = {"Claude", "Faisal", "Kidneymate", "Faisal"};
+  const char* names[] = {"Claude", "Office", "Project", "Office"};
   for (int i = 0; i < 4; i++) strcpy(s.accounts[i].name, names[i]);
-  TEST_ASSERT_EQUAL(2, findAccount(s, "Kidneymate", 0));
-  TEST_ASSERT_EQUAL(1, findAccount(s, "Faisal", 0));
-  TEST_ASSERT_EQUAL(3, findAccount(s, "Faisal", 3));  // of two with one name, the one on screen
+  TEST_ASSERT_EQUAL(2, findAccount(s, "Project", 0));
+  TEST_ASSERT_EQUAL(1, findAccount(s, "Office", 0));
+  TEST_ASSERT_EQUAL(3, findAccount(s, "Office", 3));  // of two with one name, the one on screen
   TEST_ASSERT_EQUAL(0, findAccount(s, "gone", 2));
   TEST_ASSERT_EQUAL(0, findAccount(s, "", 0));
   s.accountCount = 2;
-  TEST_ASSERT_EQUAL(0, findAccount(s, "Kidneymate", 2));  // left over from the last message
+  TEST_ASSERT_EQUAL(0, findAccount(s, "Project", 2));  // left over from the last message
   s.accountCount = 0;
   TEST_ASSERT_EQUAL(0, findAccount(s, "Claude", 0));
 }
