@@ -12,9 +12,9 @@
 
 namespace {
 
-constexpr char kFirmware[] = "0.2.0";
+constexpr char kFirmware[] = "0.3.0";
 constexpr size_t kMaxMessage = 4096;
-constexpr int kLeftButton = 0;    // press: next face, hold: next page
+constexpr int kLeftButton = 0;    // press: next account, hold: more about this one
 constexpr int kRightButton = 35;  // press: rotate, hold: brightness
 constexpr uint32_t kHoldMs = 600;
 constexpr uint32_t kToastMs = 1200;
@@ -30,15 +30,17 @@ Status status{};
 bool haveStatus = false;
 bool lastOverUsb = false;
 uint32_t receivedAt = 0;  // millis() of the last message
+int account = 0;                    // position in status.accounts
+char chosen[sizeof(Account::name)];  // its name, because the position can change
 int page = 0;
 bool redraw = true;
 
 int face = 0;
 int rotation = 1;  // quarter turns, 1 is landscape with the USB port on the right
 uint8_t brightness = 255;
-uint32_t shownAt = 0;  // when the current face or page appeared
+uint32_t shownAt = 0;  // when the current face, account or page appeared
 uint32_t drawMs = 0;   // how long the last frame took
-char toast[24] = "";
+char toast[48] = "";
 uint32_t toastAt = 0;
 
 char host[32];
@@ -51,7 +53,8 @@ const char* receive(const char* json, size_t length, bool overUsb) {
   haveStatus = true;
   lastOverUsb = overUsb;
   receivedAt = millis();
-  if (page >= uiPageCount(status)) page = 0;
+  account = findAccount(status, chosen, account);
+  if (page >= uiPageCount(status, account)) page = 0;
   redraw = true;
   return nullptr;
 }
@@ -289,12 +292,24 @@ Press readButton(int pin) {
   return Press::None;
 }
 
+void nextAccount() {
+  page = 0;
+  shownAt = millis();
+  if (!haveStatus || status.accountCount < 2) return showToast("One account");
+  account = (account + 1) % status.accountCount;
+  snprintf(chosen, sizeof(chosen), "%s", status.accounts[account].name);
+  settings.putString("account", chosen);
+  char message[sizeof(toast)];
+  snprintf(message, sizeof(message), "%d/%d %s", account + 1, status.accountCount, chosen);
+  showToast(message);
+}
+
 void nextPage() {
-  const int pages = haveStatus ? uiPageCount(status) : 0;
+  const int pages = haveStatus ? uiPageCount(status, account) : 0;
   if (pages < 2) return showToast("One page");
   page = (page + 1) % pages;
   shownAt = millis();
-  char message[28];
+  char message[sizeof(toast)];
   snprintf(message, sizeof(message), "Page %d/%d", page + 1, pages);
   showToast(message);
 }
@@ -310,7 +325,7 @@ void nextBrightness() {
 
 void loopButtons() {
   const Press left = readButton(kLeftButton), right = readButton(kRightButton);
-  if (left == Press::Short) setFace((face + 1) % uiFaceCount());
+  if (left == Press::Short) nextAccount();
   if (left == Press::Long) nextPage();
   if (right == Press::Short) setRotation((rotation + 1) % 4);
   if (right == Press::Long) nextBrightness();
@@ -333,7 +348,7 @@ void draw() {
   } else {
     snprintf(network, sizeof(network), "Joining Wi-Fi");
   }
-  const View view{face, page, status.now + silence, silence, lastOverUsb, host, network,
+  const View view{face, account, page, status.now + silence, silence, lastOverUsb, host, network,
                   now, now - shownAt, toasting ? toast : nullptr};
   if (!redraw && now - last < (haveStatus ? uiFrameTime(view) : 1000)) return;
   redraw = false;
@@ -359,6 +374,7 @@ void setup() {
   ssid = settings.getString("ssid", "");
   password = settings.getString("pass", "");
   token = settings.getString("token", "");
+  settings.getString("account", chosen, sizeof(chosen));
   face = settings.getUChar("face", 0) % uiFaceCount();
   rotation = settings.getUChar("rotation", 1) % 4;
   brightness = settings.getUChar("level", 255);
