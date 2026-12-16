@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -70,6 +71,55 @@ func TestViewsFitTheTerminal(t *testing.T) {
 		check("ports")
 		m.mode, m.err = modeMain, errNotRunning
 		check("not running")
+	}
+}
+
+func TestManyAccounts(t *testing.T) {
+	isolate(t)
+	now := time.Now().Unix()
+	fill := func(m *tui, n int) {
+		m.state.Snapshot.Accounts = nil
+		for i := 0; i < n; i++ {
+			a := Account{Name: fmt.Sprintf("Account%d", i+1), Plan: "Pro", AsOf: now, Limits: []Limit{
+				{"Session", float64(10 * i), now + 9000, sessionWindow}, {"Week", 95, now + 400000, weekWindow}}}
+			m.state.Snapshot.Accounts = append(m.state.Snapshot.Accounts, a)
+		}
+	}
+	for _, tc := range []struct{ w, h, accounts, visible int }{
+		{140, 45, 2, 2}, {80, 24, 2, 2}, {80, 24, 8, 8}, {100, 24, 8, 8}, {140, 45, 8, 8}, {64, 20, 8, 3},
+	} {
+		m := sampleTUI(tc.w, tc.h)
+		fill(m, tc.accounts)
+		view := m.View()
+		visible := 0
+		for _, a := range m.state.Snapshot.Accounts {
+			if strings.Contains(view, a.Name) {
+				visible++
+			}
+		}
+		if visible != tc.visible {
+			t.Errorf("%dx%d: %d of %d accounts visible\n%s", tc.w, tc.h, visible, tc.accounts, view)
+		}
+		if hidden := tc.accounts - tc.visible; hidden > 0 && !strings.Contains(view, fmt.Sprintf("%d more", hidden)) {
+			t.Errorf("%dx%d: nothing says that %d accounts are missing", tc.w, tc.h, hidden)
+		}
+		for _, l := range strings.Split(view, "\n") {
+			if lipgloss.Width(l) > tc.w {
+				t.Errorf("%dx%d: line is %d wide", tc.w, tc.h, lipgloss.Width(l))
+			}
+		}
+	}
+
+	// Old and missing readings must not look like current ones.
+	m := sampleTUI(80, 24)
+	fill(m, 4)
+	m.state.Snapshot.Accounts[1].AsOf = now - 7200
+	m.state.Snapshot.Accounts[2] = Account{Name: "Account3"}
+	view := m.View()
+	for _, want := range []string{"2h 00m old", "no reading yet"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the table does not show %q:\n%s", want, view)
+		}
 	}
 }
 

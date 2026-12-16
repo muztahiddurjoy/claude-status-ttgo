@@ -120,6 +120,9 @@ func (m *tui) limitsView(w, h int) string {
 	for _, a := range accounts {
 		used += 2 + 3*len(a.Limits)
 	}
+	if used-2 > h { // the last two lines are empty
+		return m.limitsTable(w, h)
+	}
 	graphHeight := 0
 	if len(accounts) > 0 {
 		graphHeight = clamp((h-used)/len(accounts)-1, 0, 16)
@@ -144,6 +147,70 @@ func (m *tui) limitsView(w, h int) string {
 		lines = append(lines, "")
 	}
 	return strings.Join(lines, "\n")
+}
+
+const oldAfter = 20 * 60 // seconds, kOldAfter in the firmware
+
+// limitsTable shows one account per line, when there is no room for more.
+func (m *tui) limitsTable(w, h int) string {
+	now := m.now.Unix()
+	accounts := m.state.Snapshot.Accounts
+	more := 0
+	if len(accounts) > h {
+		more = len(accounts) - (h - 1)
+		accounts = accounts[:h-1]
+	}
+	first := 0
+	titles := make([]string, len(accounts))
+	for i, a := range accounts {
+		tag := styAccent.Render(a.Plan)
+		if a.AsOf > 0 && now-a.AsOf > oldAfter {
+			tag = styWarn.Render(duration(now-a.AsOf) + " old")
+		}
+		titles[i] = styBold.Render(a.Name) + " " + tag
+		if n := lipgloss.Width(titles[i]); n > first {
+			first = n
+		}
+	}
+	first = clamp(first, 8, w*2/5)
+	column := (w - first) / 2 // two spaces, then the cell
+	left := lipgloss.NewStyle().Width(first).MaxWidth(first).MaxHeight(1)
+
+	var lines []string
+	if h > len(accounts) && more == 0 {
+		lines = append(lines, styMuted.Render(fmt.Sprintf("%-*s  %-*s  %s", first, "", column-2, "Session left", "Week left")))
+	}
+	gap := h >= len(lines)+2*len(accounts)-1
+	for i, a := range accounts {
+		line := left.Render(titles[i])
+		if len(a.Limits) == 0 {
+			line += "  " + styMuted.Render("no reading yet")
+		}
+		for j := 0; j < 2 && j < len(a.Limits); j++ {
+			line += "  " + limitCell(a.Limits[j], now, column-2)
+		}
+		if gap && i > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, line)
+	}
+	if more > 0 {
+		lines = append(lines, styMuted.Render(fmt.Sprintf("%d more, make the terminal taller to see them", more)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// limitCell is a short bar, what is left, and the time until the reset.
+func limitCell(l Limit, now int64, w int) string {
+	left := percentLeft(l, now)
+	reset := "--"
+	if l.Resets != 0 && now >= l.Resets {
+		reset = "reset"
+	} else if l.Resets != 0 {
+		reset = duration(l.Resets - now)
+	}
+	numbers := levelStyle(left).Bold(true).Render(fmt.Sprintf("%4.0f%%", left)) + styMuted.Render(fmt.Sprintf(" %7s", reset))
+	return meter(left, clamp(w-lipgloss.Width(numbers), 0, 40)) + numbers
 }
 
 func (m *tui) boardView(w int) string {
