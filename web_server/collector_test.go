@@ -108,6 +108,28 @@ func TestPollAndStatusline(t *testing.T) {
 	}
 }
 
+// The service may be started from a terminal that is set to one account.
+func TestAccountEnv(t *testing.T) {
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} {
+		t.Setenv(name, "/from-the-shell")
+	}
+	for _, dir := range []string{"", "/office"} {
+		var got []string
+		for _, kv := range accountEnv(dir) {
+			if strings.Contains(kv, "/from-the-shell") || strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
+				got = append(got, kv)
+			}
+		}
+		var want []string
+		if dir != "" {
+			want = []string{"CLAUDE_CONFIG_DIR=" + dir}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("folder %q: got %q, want %q", dir, got, want)
+		}
+	}
+}
+
 func TestStatuslineWithoutLimits(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	var out bytes.Buffer

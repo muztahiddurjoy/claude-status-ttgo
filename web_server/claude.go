@@ -69,22 +69,33 @@ func findClaude() string {
 	return ""
 }
 
+// accountEnv is the environment for one account. Each of the variables left out
+// would make the CLI answer for something else: an API key, or whichever account
+// the terminal that started limitd was set to.
+func accountEnv(configDir string) []string {
+	var env []string
+next:
+	for _, kv := range os.Environ() {
+		for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"} {
+			if strings.HasPrefix(kv, name+"=") {
+				continue next
+			}
+		}
+		env = append(env, kv)
+	}
+	if configDir != "" {
+		env = append(env, "CLAUDE_CONFIG_DIR="+configDir)
+	}
+	return env
+}
+
 func (c *claudeCLI) run(ctx context.Context, configDir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.path, args...)
 	cmd.Dir = c.workDir
 	hideWindow(cmd)
-	for _, kv := range os.Environ() {
-		// An API key here would make the CLI report on that key, not the subscription.
-		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") || strings.HasPrefix(kv, "ANTHROPIC_AUTH_TOKEN=") {
-			continue
-		}
-		cmd.Env = append(cmd.Env, kv)
-	}
-	if configDir != "" {
-		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+configDir)
-	}
+	cmd.Env = accountEnv(configDir)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

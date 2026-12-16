@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -564,9 +563,6 @@ func (m *tui) signIn(a AccountConfig) tea.Cmd {
 		return nil
 	}
 	cmd := exec.Command(path, "auth", "login")
-	cmd.Env = os.Environ()
-	if a.ConfigDir != "" {
-		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+a.ConfigDir)
-	}
+	cmd.Env = accountEnv(a.ConfigDir)
 	return tea.ExecProcess(cmd, func(err error) tea.Msg { return resultMsg{"Signed in to " + a.Name, err} })
 }
