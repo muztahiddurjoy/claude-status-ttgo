@@ -105,3 +105,58 @@ One JSON object, as a line over USB or the body of `POST /api/status`:
 5. Terminal app.
 6. CI and release workflow.
 7. Flash and check on the real board. Documentation.
+
+---
+
+# Version 0.3: several Claude accounts
+
+## Goal
+
+One person, several Claude logins, each in its own folder and started with its own alias:
+
+```bash
+alias claude-office='CLAUDE_CONFIG_DIR=~/.claude-office claude'
+```
+
+The board should answer "which account has how much left?" with one button.
+
+## What changes
+
+| Area | Change |
+| --- | --- |
+| Left button | Press: next account. Hold: more about this account (all limits, credit) |
+| Right button | Press: rotate. Hold: brightness, as before |
+| Faces | Changed in the terminal app (`f`), no longer on the board |
+| Accounts | Signed-in `~/.claude` and `~/.claude-*` folders are found without configuration. Up to 8, was 4 |
+| Checks | Accounts take turns, and a failing account no longer slows the others down |
+| Terminal app | Settings list every folder, with sign in, rename and hide. A table when the accounts do not fit in full |
+
+## Decisions
+
+- **Folders, not aliases.** Reading shell startup files would need a parser per shell, and
+  the alias only repeats what the folder name says. The daemon looks for folders by name and
+  checks that a login exists. It still never opens the file with the token.
+- **A folder without a login stays off the board**, because an empty page is noise. It
+  appears by itself within seconds of signing in.
+- **`config.json` is for exceptions:** another name, another order, a folder somewhere else,
+  or `"hidden": true`. Accounts listed there come first.
+- **One check per interval, in turn.** A check costs about 1.6 seconds of CPU time. Checking
+  six accounts every 10 seconds would keep most of a core busy, so six accounts are each read
+  once a minute instead. The status line method stays instant for all of them.
+- **The board remembers the account by name, not by number.** A new account can then appear
+  in the middle of the list without changing what is on the screen.
+- **The message format is unchanged.** Boards with version 0.2 keep working with the new
+  daemon, showing the first four accounts as pages.
+
+## Steps
+
+1. Daemon: keep one account's environment out of another's check.
+2. Daemon: find the account folders.
+3. Daemon: use them, and reload when one appears or goes.
+4. Daemon: take turns, with a separate back-off for each account.
+5. Terminal app: accounts in settings.
+6. Terminal app: table for many accounts.
+7. Firmware: more accounts, and finding one by name, with tests.
+8. Firmware: screens by account, checked in the simulator.
+9. Firmware: the two buttons.
+10. Documentation and screenshots.
