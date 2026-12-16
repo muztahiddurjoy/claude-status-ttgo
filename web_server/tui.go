@@ -525,6 +525,11 @@ func (m *tui) accountForm(index int) *form {
 			if edited.Name == "" {
 				return nil, errors.New("the account needs a name")
 			}
+			for i, other := range m.accounts {
+				if i != index && (other.Saved || other.Shown) && claudeDir(other.ConfigDir) == claudeDir(edited.ConfigDir) {
+					return nil, fmt.Errorf("that folder is already in the list, as %s", other.Name)
+				}
+			}
 			next := m.cfg
 			list, at := m.accountsToSave(index)
 			if index >= 0 {

@@ -186,6 +186,28 @@ func TestFoundAccountsInSettings(t *testing.T) {
 	}
 }
 
+func TestAFolderIsListedOnce(t *testing.T) {
+	home(t, ".claude+", ".claude-empty", ".claude-office+")
+	add := func(folder string) *tui {
+		m := sampleTUI(100, 30)
+		keys(m, "c", "down", "down", "down", "down", "enter", "N", "e", "w", "enter", folder, "enter")
+		return m
+	}
+	for _, taken := range []string{"~/.claude-office", "~/.claude", ""} {
+		if m := add(taken); m.mode != modeForm || !strings.Contains(m.notice, "already") {
+			t.Errorf("folder %q: mode %v, notice %q", taken, m.mode, m.notice)
+		}
+	}
+	add("~/.claude-empty") // known, but not on the board: this puts it there
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := names(cfg.activeAccounts()); !reflect.DeepEqual(got, []string{"Claude", "Office", "New"}) {
+		t.Errorf("accounts %q", got)
+	}
+}
+
 func TestTheLastAccountStays(t *testing.T) {
 	home(t, ".claude+")
 	m := sampleTUI(100, 30)
